@@ -11,6 +11,9 @@ const need = (key, length) => {
 };
 const settings = {
   tokenSecret: need('TOKEN_SECRET', 32),
+  mailKey: process.env.RESEND_API_KEY ?? '',
+  mailFrom: process.env.MAIL_FROM || 'StemPal <no-reply@socrates.dharoonbalajii.space>',
+  siteUrl: 'https://socrates.dharoonbalajii.space',
   tutorKey: process.env.OPENROUTER_API_KEY ?? '',
   tutorModel: process.env.TUTOR_MODEL || undefined,
   questionsADay: Number(process.env.QUESTIONS_A_DAY ?? 50),
