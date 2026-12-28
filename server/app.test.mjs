@@ -21,6 +21,7 @@ before(async () => {
   fs.writeFileSync(path.join(site, 'index.html'), '<title>site</title>');
   fs.mkdirSync(path.join(site, 'assets'));
   fs.writeFileSync(path.join(site, 'assets/a.js'), '1');
+  fs.writeFileSync(path.join(site, 'assets/film.mp4'), '0123456789');
   const server = createApp({ db, settings, site });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   url = `http://127.0.0.1:${server.address().port}`;
@@ -256,6 +257,26 @@ test('the site', async () => {
   for (const p of ['/assets/missing.js', '/../app.mjs', '/%2e%2e/app.mjs', '/.env', '/auth/v1/admin/users', '/realtime/v1/websocket']) assert.equal((await get(p))[0], 404, p);
   assert.equal((await get('/auth/v1/signup', { method: 'POST', body: 'nonsense' }))[0], 400);
   assert.equal((await get('/auth/v1/signup', { method: 'POST', body: `{"a":"${'x'.repeat(30_000)}"}` }))[0], 413);
+});
+
+test('a video can be asked for in parts', async () => {
+  const get = async (range, o) => {
+    const r = await fetch(`${url}/assets/film.mp4`, { ...o, headers: { ...(range && { range }), ...o?.headers } });
+    return [r.status, r.headers.get('content-range'), r.headers.get('content-length'), await r.text()];
+  };
+  const whole = [200, null, '10', '0123456789'];
+  assert.deepEqual(await get(), whole);
+  assert.deepEqual(await get('bytes=0-1'), [206, 'bytes 0-1/10', '2', '01']);
+  assert.deepEqual(await get('bytes=4-'), [206, 'bytes 4-9/10', '6', '456789']);
+  assert.deepEqual(await get('bytes=8-500'), [206, 'bytes 8-9/10', '2', '89']);
+  assert.deepEqual(await get('bytes=-3'), [206, 'bytes 7-9/10', '3', '789']);
+  assert.deepEqual((await get('bytes=10-')).slice(0, 2), [416, 'bytes */10']);
+  assert.deepEqual((await get('bytes=-0')).slice(0, 2), [416, 'bytes */10']);
+  for (const odd of ['bytes=5-2', 'bytes=0-1,4-5', 'bytes=-', 'lines=1-2']) assert.deepEqual(await get(odd), whole, odd);
+  assert.deepEqual(await get('bytes=0-1', { headers: { 'if-range': '"other"' } }), whole);
+  assert.deepEqual(await get('bytes=0-1', { method: 'HEAD' }), [200, null, '10', '']);
+  const { headers } = await fetch(`${url}/assets/film.mp4`);
+  assert.deepEqual([headers.get('content-type'), headers.get('accept-ranges')], ['video/mp4', 'bytes']);
 });
 
 test('guessing passwords is slowed down', async () => {

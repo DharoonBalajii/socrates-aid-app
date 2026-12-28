@@ -9,7 +9,7 @@ import { tableRequest } from './tables.mjs';
 import { askTutor } from './tutor.mjs';
 
 const MB = 1024 * 1024;
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.json': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.jpg': 'image/jpeg', '.webp': 'image/webp' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.json': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp4': 'video/mp4' };
 const SAFE = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'strict-origin-when-cross-origin',
@@ -26,6 +26,17 @@ function siteFiles(folder) {
     files.set('/' + path.relative(folder, file).split(path.sep).join('/'), { body: fs.readFileSync(file), type: TYPES[path.extname(file)] ?? 'application/octet-stream' });
   }
   return files;
+}
+
+// The part of a video a player asks for. Safari plays nothing without this.
+// null: send all of it. undefined: there is no such part.
+function partOf(range, size) {
+  const [, from, to] = range?.match(/^bytes=(\d*)-(\d*)$/) ?? [];
+  if (!from && !to) return null;
+  const start = from ? Number(from) : Math.max(0, size - Number(to));
+  const end = from && to ? Math.min(Number(to), size - 1) : size - 1;
+  if (from && to && Number(to) < start) return null; // makes no sense, so it is ignored
+  return start < size ? { start, end } : undefined;
 }
 
 export function createApp({ db, settings, site }) {
@@ -125,8 +136,22 @@ export function createApp({ db, settings, site }) {
       // A page's address (no dot in it) gets the app, which shows the right page.
       if (!file && url.pathname.includes('.')) throw new Problem(404, 'not_found', 'Not found.');
       const { body, type } = file ?? files.get('/index.html');
-      res.writeHead(200, { ...SAFE, 'content-type': type, 'content-length': body.length, 'cache-control': url.pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache, no-transform' }); // no-transform: Cloudflare must not add its analytics script
-      res.end(req.method === 'HEAD' ? undefined : body);
+      const headers = { ...SAFE, 'content-type': type, 'cache-control': url.pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache, no-transform' }; // no-transform: Cloudflare must not add its analytics script
+      let [status, sent] = [200, body];
+      if (type.startsWith('video/')) {
+        headers['accept-ranges'] = 'bytes';
+        const part = req.method === 'GET' && !req.headers['if-range'] ? partOf(req.headers.range, body.length) : null;
+        if (part === undefined) {
+          res.writeHead(416, { ...SAFE, 'cache-control': 'no-store', 'content-range': `bytes */${body.length}` });
+          return res.end();
+        }
+        if (part) {
+          [status, sent] = [206, body.subarray(part.start, part.end + 1)];
+          headers['content-range'] = `bytes ${part.start}-${part.end}/${body.length}`;
+        }
+      }
+      res.writeHead(status, { ...headers, 'content-length': sent.length });
+      res.end(req.method === 'HEAD' ? undefined : sent);
     } catch (error) {
       let problem = error;
       if (!(error instanceof Problem)) {

@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Logo, LogoMark } from '@/components/brand/Logo';
+import { Film } from '@/components/landing/Film';
 import { TryIt } from '@/components/landing/TryIt';
 import { Topic, TopicBars } from '@/components/TopicBars';
 import { SUBJECTS } from '@/lib/subjects';
@@ -85,6 +86,16 @@ const Index = () => {
         </section>
       </div>
 
+      <section className="mx-auto max-w-7xl px-5 pt-20 md:px-10 md:pt-28">
+        <div className="mb-10 grid items-end gap-5 lg:grid-cols-[1.4fr_1fr] lg:gap-20">
+          <h2 className="text-4xl font-bold leading-[1.05] tracking-tight md:text-5xl">Watch one problem get solved</h2>
+          <p className="max-w-md text-lg leading-relaxed text-muted-foreground">
+            Meera is stuck on an integral and the exam is tomorrow. The film takes 66 seconds.
+          </p>
+        </div>
+        <Film />
+      </section>
+
       <section className="mx-auto grid max-w-7xl gap-10 px-5 py-20 md:px-10 md:py-28 lg:grid-cols-[1fr_1.4fr] lg:gap-20">
         <div>
           <h2 className="text-4xl font-bold leading-[1.05] tracking-tight md:text-5xl">Eight subjects to begin with</h2>
@@ -119,9 +130,16 @@ const Index = () => {
         </div>
       </section>
 
-      <footer className="mx-auto flex max-w-7xl items-center justify-between gap-6 px-5 py-10 text-muted-foreground md:px-10">
-        <Logo className="text-foreground" />
-        <p className="text-sm">© {new Date().getFullYear()} StemPal</p>
+      <footer className="mx-auto max-w-7xl px-5 py-10 text-muted-foreground md:px-10">
+        <div className="flex items-center justify-between gap-6">
+          <Logo className="text-foreground" />
+          <p className="text-sm">© {new Date().getFullYear()} StemPal</p>
+        </div>
+        <p className="mt-8 max-w-3xl text-sm leading-relaxed [&_a]:underline [&_a]:underline-offset-2">
+          Music in the film: “Digital Lemonade” by Kevin MacLeod (<a href="https://incompetech.com">incompetech.com</a>), shortened,
+          licensed under <a href="http://creativecommons.org/licenses/by/4.0/">Creative Commons: By Attribution 4.0</a>. Voices by{' '}
+          <a href="https://elevenlabs.io">ElevenLabs</a>.
+        </p>
       </footer>
     </div>
   );
