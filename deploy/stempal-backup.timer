@@ -1,0 +1,11 @@
+# /etc/systemd/system/stempal-backup.timer
+[Unit]
+Description=Daily copy of the StemPal database
+
+[Timer]
+# The server's clock is UTC: 22:30 is 04:00 in India.
+OnCalendar=*-*-* 22:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

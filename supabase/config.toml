@@ -17,3 +17,7 @@ port = 54323
 
 [functions.socrates-chat]
 verify_jwt = true
+
+# People signing up have no session yet. The function checks the teacher key itself.
+[functions.teacher-signup]
+verify_jwt = false

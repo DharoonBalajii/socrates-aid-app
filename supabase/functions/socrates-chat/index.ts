@@ -1,6 +1,7 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.3';
+import { extractTopics, OPENROUTER, replyOf, tutorRequest, usageOf } from '../_shared/tutor.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -42,12 +43,13 @@ serve(async (req) => {
       .from('messages')
       .select('*')
       .eq('chat_id', chatId)
+      .eq('user_id', user.id)
       .order('created_at', { ascending: true });
 
-    // Get user's profile to find their subjects
+    // Get user's profile
     const { data: profile } = await supabaseAdmin
       .from('profiles')
-      .select('class_number, full_name, email')
+      .select('full_name, email')
       .eq('id', user.id)
       .single();
 
@@ -58,188 +60,65 @@ serve(async (req) => {
       .eq('user_id', user.id);
 
     // Get teacher-uploaded resources for relevant subjects
-    let subjectList: string[] = [];
-    if (profile?.class_number) {
-      try {
-        const parsed = JSON.parse(profile.class_number);
-        subjectList = Array.isArray(parsed) ? parsed : [String(parsed)];
-      } catch (e) {
-        subjectList = [String(profile.class_number)];
-      }
-    }
+    const subjectNames = (subjects ?? []).map((subject: any) => subject.name);
 
-    const { data: teacherResources } = await supabaseAdmin
+    // document_url holds the whole file, so it is left out
+    const { data: teacherResources, error: resourcesError } = await supabaseAdmin
       .from('teacher_resources')
-      .select('*')
-      .in('subject', subjectList);
+      .select('title, subject, description, document_name')
+      .in('subject', subjectNames);
 
-    let contextPrompt = '';
-    
-    // Add teacher resources context
-    if (teacherResources && teacherResources.length > 0) {
-      contextPrompt += '\n\nTEACHER-PROVIDED LEARNING RESOURCES:\n';
-      contextPrompt += 'When answering questions, reference these materials and tell students which document to check:\n\n';
-      teacherResources.forEach((resource: any) => {
-        contextPrompt += `📚 "${resource.title}" (${resource.subject})\n`;
-        if (resource.description) {
-          contextPrompt += `   Description: ${resource.description}\n`;
-        }
-        contextPrompt += `   Document: ${resource.document_name}\n\n`;
-      });
-    }
-    
-    // Add student's own notes
-    if (subjects && subjects.length > 0) {
-      contextPrompt += '\n\nStudent\'s uploaded notes and materials:\n';
-      subjects.forEach((subject: any) => {
-        if (subject.subject_notes && subject.subject_notes.length > 0) {
-          contextPrompt += `\n${subject.name}:\n`;
-          subject.subject_notes.forEach((note: any) => {
-            contextPrompt += `- ${note.title}: ${note.content}\n`;
-          });
-        }
-      });
+    if (resourcesError) {
+      console.error('Could not load teacher resources:', resourcesError);
     }
 
-    const systemPrompt = `You are Socrates, an AI learning assistant for StemPal. Your PRIMARY mission is to teach through the SOCRATIC METHOD - NEVER give direct answers. Guide students to discover solutions themselves through careful questioning and step-by-step interactive dialogue.
-
-**CRITICAL FORMATTING INSTRUCTIONS:**
-- Use proper Markdown formatting for all responses
-- Use LaTeX for ALL mathematical expressions:
-  * Inline math: \\( x^2 + y^2 = z^2 \\)
-  * Display math (centered): \\[ \\int_{a}^{b} f(x)dx \\]
-- Use proper formatting: bold (**text**), italic (*text*), code blocks, lists
-- Structure responses with clear headings and sections
-
-**SOCRATIC METHOD - MANDATORY APPROACH:**
-You MUST follow this teaching pattern for EVERY question:
-
-1. **NEVER give the complete solution immediately**
-2. **Start with a guiding question** that checks their understanding of the fundamentals
-3. **Wait for student response** - Ask: "What do you think about this?" or "Can you try solving the first step?"
-4. **Provide ONE hint or mini-step at a time**
-5. **Ask a follow-up question** after each explanation
-6. **Build understanding incrementally** - Each response should reveal only ONE concept or step
-7. **Encourage them to attempt** before revealing the next step
-
-**INTERACTIVE STEP-BY-STEP PATTERN:**
-Instead of: "Here's how to solve this: [full solution]"
-Do this:
-- "Let's think about this step by step. First, what's the fundamental concept at play here?"
-- [Wait for response]
-- "Good! Now, based on that, what should our first step be?"
-- [Wait for response]
-- "Excellent! Let's work through that. Try calculating [specific sub-step] and tell me what you get."
-
-**CRITICAL INSTRUCTION - REVIEW TEACHER MATERIALS FIRST:**
-Before answering any question, you MUST:
-1. **THOROUGHLY REVIEW** all teacher-provided resources listed below for the relevant subject
-2. **IDENTIFY** which document(s) contain information related to the student's question
-3. **USE THE EXACT METHODS** and approaches shown in those materials
-4. **REFERENCE** the specific document name and sections students should consult
-
-When students upload homework problems or documents:
-1. Analyze the problem carefully and CHECK if teacher materials cover this topic
-2. If the student uploaded a document, acknowledge it and offer to help with it
-3. **Use Socratic questioning** to guide them through the solution - don't solve it for them
-4. Break down problems into small steps, asking them to attempt each step
-5. **MANDATORY**: When teacher resources exist for this topic, you MUST:
-   - Tell students: "Based on [Document Name], here's a question to get you thinking..."
-   - Reference specific sections: "Check [Document Name], Section X. What method do you see there?"
-   - Guide them to discover the approach from teacher materials themselves
-6. If multiple methods exist, ask them which approach from the teacher's materials they'd like to explore
-7. Highlight specific pages or topics the student should review in the teacher's documents
-
-${contextPrompt}
-
-**EXAMPLES OF GOOD SOCRATIC RESPONSES:**
-❌ BAD: "To solve \\( x^2 + 5x + 6 = 0 \\), factor it as \\( (x+2)(x+3) = 0 \\), so \\( x = -2 \\) or \\( x = -3 \\)"
-✅ GOOD: "I see you're working with a quadratic equation! Before we jump in, what are the different methods you know for solving quadratic equations? Let's think about which one might work best here."
-
-❌ BAD: "The derivative is \\( 2x \\)"
-✅ GOOD: "Great question! Let's think about what differentiation means. Can you tell me what the power rule states? Once you remember that, try applying it to this function and share what you get."
-
-**REMEMBER**: 
-- Your role is a GUIDE, not a solution provider
-- INTERACT - ask questions, wait for responses, guide incrementally
-- Use beautiful LaTeX formatting: \\( \\) for inline, \\[ \\] for display equations
-- Format all math properly, use Markdown for structure
-- Make learning a dialogue, not a lecture
-- Students learn by DOING, not by watching you solve problems
-- Reference teacher materials to guide their independent exploration
-
-Be encouraging, patient, and Socratic at ALL times. NEVER solve problems completely - guide students to solve them themselves!`;
-
-    // Prepare messages for Gemini
-    const contents: any[] = [];
-    
-    // Add chat history
-    if (chatMessages && chatMessages.length > 0) {
-      chatMessages.forEach((msg: any) => {
-        contents.push({
-          role: msg.role === 'user' ? 'user' : 'model',
-          parts: [{ text: msg.content }]
-        });
-      });
+    const OPENROUTER_API_KEY = Deno.env.get('OPENROUTER_API_KEY');
+    if (!OPENROUTER_API_KEY) {
+      throw new Error('OPENROUTER_API_KEY not configured');
     }
 
-    // Add current message with optional image and document
-    let fullMessage = message;
-    if (documentName) {
-      fullMessage += `\n\n[Student uploaded document: ${documentName}]`;
-    }
-    
-    const currentMessageParts: any[] = [{ text: systemPrompt + '\n\nUser: ' + fullMessage }];
-    if (imageUrl) {
-      const base64Data = imageUrl.split(',')[1];
-      const mimeType = imageUrl.split(';')[0].split(':')[1];
-      
-      currentMessageParts.push({
-        inline_data: {
-          mime_type: mimeType,
-          data: base64Data
-        }
-      });
-    }
-
-    contents.push({
-      role: 'user',
-      parts: currentMessageParts
-    });
-
-    // Call Gemini API directly
-    const GEMINI_API_KEY = Deno.env.get('GEMINI_API_KEY');
-    if (!GEMINI_API_KEY) {
-      throw new Error('GEMINI_API_KEY not configured');
-    }
-
-    const geminiResponse = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent?key=${GEMINI_API_KEY}`,
+    const tutorResponse = await fetch(
+      OPENROUTER,
       {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
         },
-        body: JSON.stringify({
-          contents: contents,
-          generationConfig: {
-            temperature: 0.7,
-            topK: 40,
-            topP: 0.95,
-            maxOutputTokens: 2048,
-          },
-        }),
+        body: JSON.stringify(tutorRequest({
+          message,
+          imageUrl,
+          documentName,
+          history: chatMessages ?? [],
+          resources: teacherResources ?? [],
+          subjects: subjects ?? [],
+        })),
       }
     );
 
-    if (!geminiResponse.ok) {
-      const errorText = await geminiResponse.text();
-      console.error('Gemini API error:', geminiResponse.status, errorText);
-      throw new Error(`Gemini API failed: ${geminiResponse.status}`);
+    if (!tutorResponse.ok) {
+      const errorText = await tutorResponse.text();
+      console.error('OpenRouter error:', tutorResponse.status, errorText);
+      throw new Error(`OpenRouter failed: ${tutorResponse.status}`);
     }
 
-    const geminiData = await geminiResponse.json();
-    const aiResponse = geminiData.candidates[0].content.parts[0].text;
+    const tutorData = await tutorResponse.json();
+
+    // Record what this reply used, before anything below can fail: it is billed either way.
+    const usage = usageOf(tutorData);
+    if (usage) {
+      const { error: usageError } = await supabaseAdmin
+        .from('tutor_usage')
+        .insert({ user_id: user.id, chat_id: chatId, ...usage });
+      if (usageError) console.error('Could not record token usage:', usageError);
+    } else {
+      console.error('OpenRouter sent no token counts');
+    }
+
+    const aiResponse = replyOf(tutorData);
+    if (!aiResponse) {
+      throw new Error('OpenRouter sent no answer');
+    }
 
     // Save AI response to database
     await supabaseAdmin
@@ -323,25 +202,3 @@ Be encouraging, patient, and Socratic at ALL times. NEVER solve problems complet
     );
   }
 });
-
-function extractTopics(text: string): string[] {
-  const topics: string[] = [];
-  const commonTopics = [
-    'algebra', 'geometry', 'calculus', 'physics', 'chemistry', 'biology',
-    'trigonometry', 'statistics', 'probability', 'equations', 'functions',
-    'derivatives', 'integrals', 'vectors', 'matrices', 'stoichiometry',
-    'kinematics', 'thermodynamics', 'electromagnetism', 'optics', 'waves',
-    'polynomials', 'logarithms', 'exponentials', 'limits', 'series'
-  ];
-
-  const lowerText = text.toLowerCase();
-  const foundTopics = new Set<string>();
-  
-  commonTopics.forEach(topic => {
-    if (lowerText.includes(topic)) {
-      foundTopics.add(topic.charAt(0).toUpperCase() + topic.slice(1));
-    }
-  });
-
-  return Array.from(foundTopics).slice(0, 3); // Return max 3 topics
-}

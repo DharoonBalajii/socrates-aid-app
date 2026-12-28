@@ -6,6 +6,7 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { AuthProvider } from "./contexts/AuthContext";
 import Index from "./pages/Index";
 import Auth from "./pages/Auth";
+import JoinClass from "./pages/JoinClass";
 import StudentChat from "./pages/StudentChat";
 import TeacherDashboard from "./pages/TeacherDashboard";
 import NotFound from "./pages/NotFound";
@@ -15,14 +16,15 @@ const queryClient = new QueryClient();
 const App = () => (
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
-      <div className="dark">
+      <>
         <Toaster />
-        <Sonner />
+        <Sonner theme="light" />
         <BrowserRouter>
           <AuthProvider>
             <Routes>
               <Route path="/" element={<Index />} />
               <Route path="/auth" element={<Auth />} />
+              <Route path="/join/:code" element={<JoinClass />} />
               <Route path="/student" element={<StudentChat />} />
               <Route path="/teacher" element={<TeacherDashboard />} />
               {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
@@ -30,7 +32,7 @@ const App = () => (
             </Routes>
           </AuthProvider>
         </BrowserRouter>
-      </div>
+      </>
     </TooltipProvider>
   </QueryClientProvider>
 );

@@ -1,20 +1,24 @@
-import { useState, useEffect, useRef } from 'react';
-import { useAuth } from '@/contexts/AuthContext';
-import { supabase } from '@/lib/supabase';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { Avatar, AvatarFallback } from '@/components/ui/avatar';
-import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
-import { MessageSquare, Send, Image as ImageIcon, LogOut, Upload, Plus, FileText, X, BookOpen, Download } from 'lucide-react';
-import { useToast } from '@/hooks/use-toast';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Navigate } from 'react-router-dom';
 import { useDropzone } from 'react-dropzone';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import ReactMarkdown from 'react-markdown';
-import remarkMath from 'remark-math';
-import remarkGfm from 'remark-gfm';
-import rehypeKatex from 'rehype-katex';
+import { BookOpen, Download, FileText, LogOut, Plus } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
+import { ClassRoom } from '@/lib/classes';
+import { functionError } from '@/lib/functionError';
+import { supabase } from '@/lib/supabase';
+import { useToast } from '@/hooks/use-toast';
+import { dayGroup, timeAgoInline } from '@/lib/time';
+import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
+import {
+  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
+  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar,
+} from '@/components/ui/sidebar';
+import { Logo } from '@/components/brand/Logo';
+import { Confirm } from '@/components/classes/Confirm';
+import { JoinWithCode } from '@/components/classes/JoinWithCode';
+import { Composer } from '@/components/chat/Composer';
+import { StudentMessage, Thinking, TutorMessage } from '@/components/chat/Messages';
 
 interface Message {
   id: string;
@@ -30,569 +34,515 @@ interface Chat {
   id: string;
   title: string;
   created_at: string;
+  updated_at: string;
 }
 
 interface Resource {
   id: string;
   title: string;
   description: string | null;
-  subject: string;
+  class_id: string | null;
   document_name: string;
   document_url: string;
   created_at: string;
 }
 
+const QUICK_REPLIES = ['Give me a hint', "I'm not sure", 'Explain the question'];
+
+const STARTERS: Record<string, string> = {
+  Mathematics: 'How do I integrate x cos x?',
+  'Data Structures and Algorithm': 'Why does a binary search need a sorted list?',
+  'Computational Structures': 'How do I simplify a truth table?',
+  'Problem Solving using Python': 'Why does my loop stop one step early?',
+  'Operating System': 'How can two processes deadlock?',
+  'Technical English': 'How do I start a lab report?',
+  'Engineering Physics': 'Why is work zero at constant volume?',
+  'Applied Chemistry': 'How do I balance this equation?',
+};
+
+const ACCEPTED_FILES = {
+  'image/*': ['.png', '.jpg', '.jpeg', '.webp'],
+  'application/pdf': ['.pdf'],
+  'application/msword': ['.doc'],
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
+};
+
+const byNewest = (chats: Chat[]) => {
+  const groups = new Map<string, Chat[]>();
+  chats.forEach((chat) => {
+    const label = dayGroup(chat.updated_at ?? chat.created_at);
+    groups.set(label, [...(groups.get(label) ?? []), chat]);
+  });
+  return [...groups];
+};
+
+interface HistoryProps {
+  chats: Chat[];
+  currentChat: string | null;
+  view: 'chat' | 'materials';
+  onNew: () => void;
+  onOpen: (id: string) => void;
+  onMaterials: () => void;
+}
+
+const HistorySidebar = ({ chats, currentChat, view, onNew, onOpen, onMaterials }: HistoryProps) => {
+  const { profile, user, signOut } = useAuth();
+  const { setOpenMobile } = useSidebar();
+  const go = (action: () => void) => () => {
+    action();
+    setOpenMobile(false);
+  };
+
+  return (
+    <Sidebar>
+      <SidebarHeader className="gap-4 p-4">
+        <Logo />
+        <div className="space-y-1.5">
+          <Button onClick={go(onNew)} className="w-full justify-start rounded-xl">
+            <Plus />
+            New question
+          </Button>
+          <Button
+            onClick={go(onMaterials)}
+            variant="ghost"
+            aria-current={view === 'materials' ? 'page' : undefined}
+            className={cn('w-full justify-start rounded-xl', view === 'materials' && 'bg-card hover:bg-card')}
+          >
+            <BookOpen />
+            Class materials
+          </Button>
+        </div>
+      </SidebarHeader>
+      <SidebarContent className="px-2">
+        {byNewest(chats).map(([label, group]) => (
+          <SidebarGroup key={label} className="py-1.5">
+            <SidebarGroupLabel className="text-muted-foreground">{label}</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {group.map((chat) => (
+                  <SidebarMenuItem key={chat.id}>
+                    <SidebarMenuButton
+                      onClick={go(() => onOpen(chat.id))}
+                      isActive={view === 'chat' && currentChat === chat.id}
+                      className="rounded-lg"
+                    >
+                      <span className="truncate">{chat.title === 'New Chat' ? 'New question' : chat.title}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ))}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        ))}
+      </SidebarContent>
+      <SidebarFooter className="flex-row items-center justify-between gap-2 border-t border-sidebar-border p-4">
+        <div className="min-w-0 text-sm">
+          <p className="truncate font-semibold">{profile?.full_name || user?.email}</p>
+          {profile?.class_number && <p className="truncate text-muted-foreground">{profile.class_number}</p>}
+        </div>
+        <Button variant="ghost" size="icon" onClick={signOut} aria-label="Sign out" title="Sign out">
+          <LogOut />
+        </Button>
+      </SidebarFooter>
+    </Sidebar>
+  );
+};
+
+const Materials = ({ resources, classes, onLeave }: { resources: Resource[]; classes: ClassRoom[]; onLeave: (room: ClassRoom) => void }) => {
+  const [chosen, setChosen] = useState('all');
+  const active = classes.some((c) => c.id === chosen) ? chosen : 'all';
+  const shown = active === 'all' ? resources : resources.filter((r) => r.class_id === active);
+
+  return (
+    <div className="flex-1 overflow-y-auto">
+      <div className="mx-auto max-w-3xl px-5 py-8 md:py-12">
+        <h1 className="text-3xl font-bold tracking-tight">Class materials</h1>
+        <p className="mt-2 text-muted-foreground">
+          {classes.length > 0 ? 'Notes and sheets your teachers have shared.' : 'You are not in a class yet. Your teacher has a link or a code for you.'}
+        </p>
+
+        {classes.length > 1 && (
+          <div className="mt-6 flex flex-wrap gap-2" role="group" aria-label="Filter by class">
+            {[{ id: 'all', name: 'All classes' }, ...classes].map((c) => (
+              <Button key={c.id} size="sm" variant={active === c.id ? 'default' : 'secondary'} aria-pressed={active === c.id} onClick={() => setChosen(c.id)}>
+                {c.name}
+              </Button>
+            ))}
+          </div>
+        )}
+
+        {classes.length > 0 && (shown.length === 0 ? (
+          <p className="mt-6 rounded-2xl bg-muted px-6 py-10 text-center text-muted-foreground">
+            Nothing here yet. Files show up as soon as a teacher adds them.
+          </p>
+        ) : (
+          <ul className="mt-6 divide-y rounded-2xl border bg-card" data-materials>
+            {shown.map((r) => (
+              <li key={r.id} className="flex items-start gap-4 p-5">
+                <div className="min-w-0 flex-1">
+                  <h2 className="font-semibold leading-snug">{r.title}</h2>
+                  {r.description && <p className="mt-1 text-muted-foreground">{r.description}</p>}
+                  <p className="mt-2 truncate text-sm text-muted-foreground">
+                    {classes.find((c) => c.id === r.class_id)?.name}, added {timeAgoInline(r.created_at)}
+                  </p>
+                </div>
+                <Button variant="secondary" size="sm" asChild>
+                  <a href={r.document_url} download={r.document_name} aria-label={`Download ${r.document_name}`}>
+                    <Download />
+                    <span className="hidden sm:inline">Download</span>
+                  </a>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ))}
+
+        {classes.length > 0 && (
+          <section className="mt-12">
+            <h2 className="text-xl font-bold">Your classes</h2>
+            <ul className="mt-2 divide-y">
+              {classes.map((c) => (
+                <li key={c.id} className="flex items-center justify-between gap-4 py-3">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold">{c.name}</p>
+                    <p className="truncate text-sm text-muted-foreground">{c.subject} with {c.teacher_name}</p>
+                  </div>
+                  <Confirm
+                    trigger={<Button variant="ghost" size="sm" aria-label={`Leave ${c.name}`} className="text-muted-foreground">Leave</Button>}
+                    title={`Leave ${c.name}?`}
+                    description="You lose its materials, and your teacher no longer sees your questions. You need the link to join again."
+                    cancel="Stay"
+                    action="Leave class"
+                    onConfirm={() => onLeave(c)}
+                  />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <div className="mt-8"><JoinWithCode /></div>
+      </div>
+    </div>
+  );
+};
+
 const StudentChat = () => {
-  const { user, signOut, profile } = useAuth();
+  const { user, profile, loading } = useAuth();
+  const { toast } = useToast();
   const [chats, setChats] = useState<Chat[]>([]);
   const [currentChat, setCurrentChat] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [loadedChat, setLoadedChat] = useState<string | null>(null);
+  const [freshIds, setFreshIds] = useState<Set<string>>(new Set());
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [uploadedImage, setUploadedImage] = useState<string | null>(null);
-  const [uploadedDocument, setUploadedDocument] = useState<{ url: string; name: string } | null>(null);
-  const [showResources, setShowResources] = useState(false);
+  const [image, setImage] = useState<string | null>(null);
+  const [document, setDocument] = useState<{ url: string; name: string } | null>(null);
+  const [view, setView] = useState<'chat' | 'materials'>('chat');
   const [resources, setResources] = useState<Resource[]>([]);
-  const [selectedSubject, setSelectedSubject] = useState<string>('all');
-  const [userSubjects, setUserSubjects] = useState<string[]>([]);
-  const { toast } = useToast();
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const [subjects, setSubjects] = useState<string[]>([]);
+  const [classes, setClasses] = useState<ClassRoom[]>([]);
+  const endRef = useRef<HTMLDivElement>(null);
+  const currentChatRef = useRef<string | null>(null);
+  currentChatRef.current = currentChat;
 
-  const { getRootProps: getImageRootProps, getInputProps: getImageInputProps, isDragActive: isImageDragActive } = useDropzone({
-    accept: { 'image/*': ['.png', '.jpg', '.jpeg', '.webp'] },
+  const showError = useCallback(
+    (title: string, description: string) => toast({ title, description, variant: 'destructive' }),
+    [toast],
+  );
+
+  const { getRootProps, getInputProps, isDragActive, open: openFilePicker } = useDropzone({
+    accept: ACCEPTED_FILES,
     maxFiles: 1,
-    onDrop: async (acceptedFiles) => {
-      if (acceptedFiles.length > 0) {
-        const file = acceptedFiles[0];
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          setUploadedImage(reader.result as string);
-          toast({ title: 'Image uploaded', description: 'Your image is ready to send!' });
-        };
-        reader.readAsDataURL(file);
-      }
+    noClick: true,
+    noKeyboard: true,
+    onDropAccepted: ([file]) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const url = reader.result as string;
+        if (file.type.startsWith('image/')) setImage(url);
+        else setDocument({ url, name: file.name });
+      };
+      reader.readAsDataURL(file);
     },
+    onDropRejected: () => showError('That file can’t be added', 'Use one photo, PDF, DOC or DOCX file.'),
   });
 
-  const { getRootProps: getDocRootProps, getInputProps: getDocInputProps, isDragActive: isDocDragActive } = useDropzone({
-    accept: { 
-      'application/pdf': ['.pdf'],
-      'application/msword': ['.doc'],
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx']
-    },
-    maxFiles: 1,
-    onDrop: async (acceptedFiles) => {
-      if (acceptedFiles.length > 0) {
-        const file = acceptedFiles[0];
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          setUploadedDocument({ url: reader.result as string, name: file.name });
-          toast({ title: 'Document uploaded', description: `${file.name} is ready to send!` });
-        };
-        reader.readAsDataURL(file);
-      }
-    },
-  });
+  const addMessage = useCallback((message: Message) => {
+    setFreshIds((ids) => new Set(ids).add(message.id));
+    setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
+  }, []);
 
-  useEffect(() => {
-    loadChats();
-    loadUserSubjects();
-    loadResources();
+  const loadChats = useCallback(async () => {
+    if (!user) return [];
+    const { data } = await supabase
+      .from('chats')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('updated_at', { ascending: false });
+    if (data) setChats(data);
+    return data ?? [];
   }, [user]);
 
+  const loadClasses = useCallback(async () => {
+    const [found, materials] = await Promise.all([
+      supabase.from('classes').select('*').order('created_at', { ascending: false }),
+      supabase.from('teacher_resources').select('*').order('created_at', { ascending: false }),
+    ]);
+    const error = found.error ?? materials.error;
+    if (error) showError('Your classes did not load', error.message);
+    if (found.data) setClasses(found.data);
+    if (materials.data) setResources(materials.data);
+  }, [showError]);
+
+  const leaveClass = async (room: ClassRoom) => {
+    const { error } = await supabase.from('class_members').delete().eq('class_id', room.id).eq('student_id', user!.id);
+    if (error) showError(`You are still in ${room.name}`, 'Try again in a minute.');
+    else toast({ title: `You left ${room.name}` });
+    loadClasses();
+  };
+
   useEffect(() => {
-    if (currentChat) {
-      loadMessages(currentChat);
-      subscribeToMessages(currentChat);
-    }
+    if (!user) return;
+    loadChats().then((data) => {
+      if (data.length > 0) setCurrentChat((current) => current ?? data[0].id);
+    });
+    supabase
+      .from('subjects')
+      .select('name')
+      .eq('user_id', user.id)
+      .then(({ data }) => data && setSubjects(data.map((s) => s.name)));
+    loadClasses();
+  }, [user, loadChats, loadClasses]);
+
+  useEffect(() => {
+    if (!currentChat) return;
+    supabase
+      .from('messages')
+      .select('*')
+      .eq('chat_id', currentChat)
+      .order('created_at', { ascending: true })
+      .then(({ data }) => {
+        if (!data || currentChatRef.current !== currentChat) return;
+        setLoadedChat(currentChat);
+        // Keep anything that was sent while this was loading.
+        setMessages((prev) => {
+          const loaded = data as Message[];
+          return [...loaded, ...prev.filter((m) => !loaded.some((l) => l.id === m.id))];
+        });
+      });
   }, [currentChat]);
 
   useEffect(() => {
-    scrollRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages, isLoading]);
 
-  const loadUserSubjects = async () => {
-    const { data, error } = await supabase
-      .from('subjects')
-      .select('name')
-      .eq('user_id', user?.id);
-    
-    console.log('User subjects loaded:', data, 'Error:', error);
-    
-    if (data) {
-      setUserSubjects(data.map(s => s.name));
-    }
+  const openChat = (id: string) => {
+    setView('chat');
+    if (id === currentChat) return;
+    setMessages([]);
+    setCurrentChat(id);
   };
 
-  const loadResources = async () => {
-    const { data, error } = await supabase
-      .from('teacher_resources')
-      .select('*')
-      .order('created_at', { ascending: false });
-    
-    console.log('Resources loaded:', data, 'Error:', error);
-    
-    if (error) {
-      console.error('Error loading resources:', error);
-      toast({
-        title: 'Error loading resources',
-        description: error.message,
-        variant: 'destructive',
-      });
-    }
-    
-    if (data) {
-      setResources(data);
-    }
+  // The chat is only saved once there is a first message to put in it.
+  const startNew = () => {
+    setView('chat');
+    setCurrentChat(null);
+    setMessages([]);
   };
 
-  const loadChats = async () => {
-    const { data } = await supabase
-      .from('chats')
-      .select('*')
-      .eq('user_id', user?.id)
-      .order('updated_at', { ascending: false });
-    
-    if (data) {
-      setChats(data);
-      if (data.length > 0 && !currentChat) {
-        setCurrentChat(data[0].id);
-      }
-    }
-  };
-
-  const loadMessages = async (chatId: string) => {
-    const { data } = await supabase
-      .from('messages')
-      .select('*')
-      .eq('chat_id', chatId)
-      .order('created_at', { ascending: true });
-    
-    if (data) setMessages(data as Message[]);
-  };
-
-  const subscribeToMessages = (chatId: string) => {
-    const channel = supabase
-      .channel(`messages-${chatId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'messages',
-          filter: `chat_id=eq.${chatId}`,
-        },
-        (payload) => {
-          setMessages((prev) => [...prev, payload.new as Message]);
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  };
-
-  const createNewChat = async () => {
-    const { data } = await supabase
-      .from('chats')
-      .insert({ user_id: user?.id, title: 'New Chat' })
-      .select()
-      .single();
-    
-    if (data) {
-      setChats([data, ...chats]);
-      setCurrentChat(data.id);
-      setMessages([]);
-    }
-  };
-
-  const sendMessage = async () => {
-    if (!input.trim() && !uploadedImage && !uploadedDocument) return;
-    if (!currentChat) {
-      await createNewChat();
-      return;
-    }
-
+  const sendMessage = async (text = input) => {
+    if (isLoading || !user || (!text.trim() && !image && !document)) return;
     setIsLoading(true);
-
-    // Insert user message
-    const { data: userMessage } = await supabase
-      .from('messages')
-      .insert({
-        chat_id: currentChat,
-        user_id: user?.id,
-        role: 'user',
-        content: input,
-        image_url: uploadedImage,
-        document_url: uploadedDocument?.url,
-        document_name: uploadedDocument?.name,
-      })
-      .select()
-      .single();
-
-    const messageContent = input;
-    const imageData = uploadedImage;
-    const docData = uploadedDocument;
-
+    const sent = { text, image, document };
     setInput('');
-    setUploadedImage(null);
-    setUploadedDocument(null);
+    setImage(null);
+    setDocument(null);
 
-    // Call Socrates AI
+    let saved = false;
     try {
-      const { data, error } = await supabase.functions.invoke('socrates-chat', {
-        body: { 
-          message: messageContent, 
-          imageUrl: imageData,
-          documentUrl: docData?.url,
-          documentName: docData?.name,
-          chatId: currentChat 
+      let chatId = currentChat;
+      if (!chatId) {
+        const { data, error } = await supabase
+          .from('chats')
+          .insert({ user_id: user.id, title: 'New Chat' })
+          .select()
+          .single();
+        if (error) throw error;
+        chatId = data.id;
+        setChats((prev) => [data, ...prev]);
+        setCurrentChat(chatId);
+        currentChatRef.current = chatId;
+      }
+
+      const { data: message, error: insertError } = await supabase
+        .from('messages')
+        .insert({
+          chat_id: chatId,
+          user_id: user.id,
+          role: 'user',
+          content: sent.text,
+          image_url: sent.image,
+          document_url: sent.document?.url,
+          document_name: sent.document?.name,
+        })
+        .select()
+        .single();
+      if (insertError) throw insertError;
+      saved = true;
+      if (currentChatRef.current === chatId) addMessage(message as Message);
+
+      const { error } = await supabase.functions.invoke('socrates-chat', {
+        body: {
+          message: sent.text,
+          imageUrl: sent.image,
+          documentUrl: sent.document?.url,
+          documentName: sent.document?.name,
+          chatId,
         },
       });
+      if (error) throw new Error(await functionError(error));
 
-      if (error) throw error;
-
-      // AI response will be added via realtime subscription
-    } catch (error: any) {
-      toast({
-        title: 'Error',
-        description: error.message,
-        variant: 'destructive',
-      });
+      const { data: replies } = await supabase
+        .from('messages')
+        .select('*')
+        .eq('chat_id', chatId)
+        .eq('role', 'assistant')
+        .order('created_at', { ascending: false })
+        .limit(1);
+      if (replies?.[0] && currentChatRef.current === chatId) addMessage(replies[0] as Message);
+      loadChats();
+    } catch (error) {
+      if (!saved) {
+        setInput(sent.text);
+        setImage(sent.image);
+        setDocument(sent.document);
+      }
+      showError(
+        saved ? 'Socrates did not reply' : 'Your message was not sent',
+        error instanceof Error ? error.message : 'Check your connection and try again.',
+      );
     } finally {
       setIsLoading(false);
     }
   };
 
-  const filteredResources = selectedSubject === 'all' 
-    ? resources.filter(r => userSubjects.includes(r.subject))
-    : resources.filter(r => r.subject === selectedSubject);
+  if (!loading && !user) return <Navigate to="/auth" replace />;
+  if (profile?.role === 'teacher') return <Navigate to="/teacher" replace />;
 
-  console.log('Filtered resources:', filteredResources, 'All resources:', resources, 'User subjects:', userSubjects, 'Selected subject:', selectedSubject);
+  const isEmpty = !isLoading && messages.length === 0 && (!currentChat || loadedChat === currentChat);
+  const lastMessage = messages[messages.length - 1];
+  const title = view === 'materials' ? 'Class materials' : chats.find((c) => c.id === currentChat)?.title;
+  const starters = [...new Set([...subjects, ...classes.map((c) => c.subject)])].map((s) => STARTERS[s]).filter(Boolean).slice(0, 3);
+
+  const composer = (
+    <Composer
+      value={input}
+      onChange={setInput}
+      onSend={() => sendMessage()}
+      onAttach={openFilePicker}
+      image={image}
+      document={document}
+      onRemoveImage={() => setImage(null)}
+      onRemoveDocument={() => setDocument(null)}
+      busy={isLoading}
+      placeholder={isEmpty ? 'Type a problem, or attach a photo of it' : 'Answer, or ask something else'}
+    />
+  );
 
   return (
     <SidebarProvider>
-      <div className="flex min-h-screen w-full bg-background">
-        <Sidebar className="border-r border-border/50">
-          <div className="p-4 border-b border-border/50 space-y-2">
-            <Button 
-              onClick={createNewChat} 
-              className="w-full bg-gradient-to-r from-primary to-accent hover:opacity-90"
-            >
-              <Plus className="mr-2 h-4 w-4" />
-              New Chat
-            </Button>
-            <Button 
-              onClick={() => setShowResources(!showResources)} 
-              variant="outline"
-              className="w-full"
-            >
-              <BookOpen className="mr-2 h-4 w-4" />
-              Resources
-            </Button>
-          </div>
-          <SidebarContent>
-            <SidebarGroup>
-              <SidebarGroupLabel>Chat History</SidebarGroupLabel>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  {chats.map((chat) => (
-                    <SidebarMenuItem key={chat.id}>
-                      <SidebarMenuButton
-                        onClick={() => {
-                          setCurrentChat(chat.id);
-                          setShowResources(false);
-                        }}
-                        className={currentChat === chat.id && !showResources ? 'bg-accent' : ''}
-                      >
-                        <MessageSquare className="h-4 w-4" />
-                        <span className="truncate">{chat.title}</span>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  ))}
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-          </SidebarContent>
-          <div className="p-4 border-t border-border/50">
-            <Button variant="outline" onClick={signOut} className="w-full">
-              <LogOut className="mr-2 h-4 w-4" />
-              Sign Out
-            </Button>
-          </div>
-        </Sidebar>
+      <HistorySidebar
+        chats={chats}
+        currentChat={currentChat}
+        view={view}
+        onNew={startNew}
+        onOpen={openChat}
+        onMaterials={() => setView('materials')}
+      />
 
-        <main className="flex-1 flex flex-col">
-          <header className="h-16 border-b border-border/50 flex items-center px-6">
-            <SidebarTrigger />
-            <div className="ml-4 flex items-center gap-3">
-              <Avatar className="h-10 w-10 border-2 border-primary">
-                <AvatarFallback className="bg-gradient-to-br from-primary to-accent text-primary-foreground">
-                  {showResources ? 'R' : 'S'}
-                </AvatarFallback>
-              </Avatar>
-              <div>
-                <h2 className="font-semibold text-lg">{showResources ? 'Learning Resources' : 'Socrates'}</h2>
-                <p className="text-xs text-muted-foreground">
-                  {showResources ? 'Study materials from your teachers' : 'Your AI Learning Assistant'}
-                </p>
+      <main {...getRootProps()} className="relative flex h-svh min-w-0 flex-1 flex-col outline-none">
+        <input {...getInputProps()} aria-label="Attach a photo or document" />
+        <header className="flex h-14 shrink-0 items-center gap-2 px-3">
+          <SidebarTrigger className="h-9 w-9 text-muted-foreground" />
+          <p className="truncate text-sm font-semibold">{title && title !== 'New Chat' ? title : 'New question'}</p>
+        </header>
+
+        {view === 'materials' ? (
+          <Materials resources={resources} classes={classes} onLeave={leaveClass} />
+        ) : isEmpty ? (
+          <div className="flex flex-1 flex-col justify-center overflow-y-auto px-5 pb-[12vh]">
+            <div className="mx-auto w-full max-w-2xl">
+              <h1 className="text-4xl font-bold tracking-tight md:text-5xl">
+                What are you stuck on{profile?.full_name ? `, ${profile.full_name.split(' ')[0]}` : ''}?
+              </h1>
+              <p className="mb-7 mt-3 text-lg text-muted-foreground">
+                Socrates won’t hand you the answer. It asks one question at a time until you get there.
+              </p>
+              {composer}
+              {starters.length > 0 && (
+                <div className="mt-5 flex flex-col items-start gap-1">
+                  {starters.map((s) => (
+                    <Button
+                      key={s}
+                      variant="ghost"
+                      onClick={() => sendMessage(s)}
+                      className="h-auto max-w-full whitespace-normal rounded-lg px-3 py-2 text-left text-base font-normal text-muted-foreground"
+                    >
+                      {s}
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="flex-1 overflow-y-auto px-5" aria-live="polite">
+              <div className="mx-auto flex max-w-2xl flex-col gap-8 pb-10 pt-6">
+                {messages.map((msg) =>
+                  msg.role === 'assistant' ? (
+                    <TutorMessage key={msg.id} content={msg.content} fresh={freshIds.has(msg.id)} />
+                  ) : (
+                    <StudentMessage key={msg.id} fresh={freshIds.has(msg.id)}>
+                      {msg.image_url && <img src={msg.image_url} alt="Your photo" className="max-h-80 rounded-lg" />}
+                      {msg.document_url && (
+                        <p className="flex items-center gap-2 text-sm font-medium">
+                          <FileText className="h-4 w-4 shrink-0" />
+                          {msg.document_name}
+                        </p>
+                      )}
+                      {msg.content && <p className="whitespace-pre-wrap">{msg.content}</p>}
+                    </StudentMessage>
+                  ),
+                )}
+                {isLoading && <Thinking />}
+                <div ref={endRef} />
               </div>
             </div>
-          </header>
-
-          {showResources ? (
-            <ScrollArea className="flex-1 p-6">
-              <div className="max-w-5xl mx-auto space-y-6">
-                <div className="flex items-center justify-between">
-                  <h1 className="text-2xl font-bold">Learning Resources</h1>
-                  <select 
-                    value={selectedSubject}
-                    onChange={(e) => setSelectedSubject(e.target.value)}
-                    className="px-4 py-2 rounded-md border border-border bg-background"
-                  >
-                    <option value="all">All Subjects</option>
-                    {userSubjects.map(subject => (
-                      <option key={subject} value={subject}>{subject}</option>
-                    ))}
-                  </select>
-                </div>
-
-                {filteredResources.length === 0 ? (
-                  <Card>
-                    <CardContent className="flex flex-col items-center justify-center py-12">
-                      <BookOpen className="h-16 w-16 text-muted-foreground mb-4" />
-                      <p className="text-lg font-medium text-muted-foreground">No resources available</p>
-                      <p className="text-sm text-muted-foreground mt-2">
-                        Your teachers haven't uploaded any resources yet
-                      </p>
-                    </CardContent>
-                  </Card>
-                ) : (
-                  <div className="grid gap-4">
-                    {filteredResources.map((resource) => (
-                      <Card key={resource.id} className="hover:shadow-md transition-shadow">
-                        <CardHeader>
-                          <div className="flex items-start justify-between">
-                            <div className="flex-1">
-                              <CardTitle className="text-lg">{resource.title}</CardTitle>
-                              <CardDescription className="mt-1">
-                                <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-primary/10 text-primary">
-                                  {resource.subject}
-                                </span>
-                              </CardDescription>
-                            </div>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => {
-                                const link = document.createElement('a');
-                                link.href = resource.document_url;
-                                link.download = resource.document_name;
-                                link.click();
-                              }}
-                            >
-                              <Download className="h-4 w-4 mr-2" />
-                              Download
-                            </Button>
-                          </div>
-                        </CardHeader>
-                        {resource.description && (
-                          <CardContent>
-                            <p className="text-sm text-muted-foreground">{resource.description}</p>
-                            <div className="flex items-center gap-2 mt-4 text-xs text-muted-foreground">
-                              <FileText className="h-4 w-4" />
-                              <span>{resource.document_name}</span>
-                            </div>
-                          </CardContent>
-                        )}
-                      </Card>
+            <div className="shrink-0 px-3 pb-4 sm:px-5 sm:pb-6">
+              <div className="mx-auto max-w-2xl">
+                {lastMessage?.role === 'assistant' && !isLoading && !input && (
+                  <div className="mb-2.5 flex flex-wrap gap-2">
+                    {QUICK_REPLIES.map((reply) => (
+                      <Button key={reply} size="sm" variant="secondary" onClick={() => sendMessage(reply)}>
+                        {reply}
+                      </Button>
                     ))}
                   </div>
                 )}
-              </div>
-            </ScrollArea>
-          ) : (
-            <>
-              <ScrollArea className="flex-1 p-6">
-            <div className="max-w-3xl mx-auto space-y-6">
-              {messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : ''}`}
-                >
-                  {msg.role === 'assistant' && (
-                    <Avatar className="h-8 w-8 border-2 border-primary flex-shrink-0">
-                      <AvatarFallback className="bg-gradient-to-br from-primary to-accent text-primary-foreground">
-                        S
-                      </AvatarFallback>
-                    </Avatar>
-                  )}
-                  <div
-                    className={`max-w-[80%] ${
-                      msg.role === 'user'
-                        ? 'text-right'
-                        : 'rounded-2xl px-4 py-3 shadow-soft bg-card border border-border/50'
-                    }`}
-                  >
-                    {msg.image_url && (
-                      <img
-                        src={msg.image_url}
-                        alt="Uploaded"
-                        className={`rounded-lg mb-2 max-w-full ${msg.role === 'user' ? 'ml-auto' : ''}`}
-                      />
-                    )}
-                    {msg.document_url && (
-                      <div className={`flex items-center gap-2 mb-2 p-3 rounded-lg bg-accent/20 ${msg.role === 'user' ? 'justify-end' : ''}`}>
-                        <FileText className="h-5 w-5 text-primary" />
-                        <span className="text-sm font-medium">{msg.document_name}</span>
-                      </div>
-                    )}
-                    {msg.role === 'assistant' ? (
-                      <div className="prose prose-sm dark:prose-invert max-w-none">
-                        <ReactMarkdown
-                          remarkPlugins={[remarkMath, remarkGfm]}
-                          rehypePlugins={[rehypeKatex]}
-                          components={{
-                            p: ({ children }) => <p className="mb-2 text-sm">{children}</p>,
-                            h1: ({ children }) => <h1 className="text-lg font-bold mb-2">{children}</h1>,
-                            h2: ({ children }) => <h2 className="text-base font-bold mb-2">{children}</h2>,
-                            h3: ({ children }) => <h3 className="text-sm font-bold mb-1">{children}</h3>,
-                            ul: ({ children }) => <ul className="list-disc list-inside mb-2 text-sm">{children}</ul>,
-                            ol: ({ children }) => <ol className="list-decimal list-inside mb-2 text-sm">{children}</ol>,
-                            li: ({ children }) => <li className="mb-1">{children}</li>,
-                            code: ({ inline, children, ...props }: any) => 
-                              inline ? (
-                                <code className="bg-muted px-1 py-0.5 rounded text-xs font-mono" {...props}>
-                                  {children}
-                                </code>
-                              ) : (
-                                <code className="block bg-muted p-2 rounded text-xs font-mono overflow-x-auto mb-2" {...props}>
-                                  {children}
-                                </code>
-                              ),
-                            blockquote: ({ children }) => (
-                              <blockquote className="border-l-4 border-primary pl-4 italic my-2 text-sm">
-                                {children}
-                              </blockquote>
-                            ),
-                          }}
-                        >
-                          {msg.content}
-                        </ReactMarkdown>
-                      </div>
-                    ) : (
-                      <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
-                    )}
-                  </div>
-                </div>
-              ))}
-              {isLoading && (
-                <div className="flex gap-3">
-                  <Avatar className="h-8 w-8 border-2 border-primary">
-                    <AvatarFallback className="bg-gradient-to-br from-primary to-accent text-primary-foreground">S</AvatarFallback>
-                  </Avatar>
-                  <div className="bg-card border border-border/50 rounded-2xl px-4 py-3 shadow-soft">
-                    <div className="flex gap-1">
-                      <div className="w-2 h-2 rounded-full bg-primary animate-bounce" style={{ animationDelay: '0ms' }} />
-                      <div className="w-2 h-2 rounded-full bg-primary animate-bounce" style={{ animationDelay: '150ms' }} />
-                      <div className="w-2 h-2 rounded-full bg-primary animate-bounce" style={{ animationDelay: '300ms' }} />
-                    </div>
-                  </div>
-                </div>
-              )}
-              <div ref={scrollRef} />
-            </div>
-          </ScrollArea>
-
-          <div className="border-t border-border/50 p-4">
-            <div className="max-w-3xl mx-auto">
-              <div 
-                {...getDocRootProps()} 
-                className={`mb-3 p-6 border-2 border-dashed rounded-lg transition-colors ${
-                  isDocDragActive 
-                    ? 'border-primary bg-primary/5' 
-                    : 'border-border hover:border-primary/50'
-                }`}
-              >
-                <input {...getDocInputProps()} />
-                <div className="flex flex-col items-center justify-center text-center">
-                  <Upload className="h-8 w-8 text-muted-foreground mb-2" />
-                  <p className="text-sm font-medium">
-                    {isDocDragActive ? 'Drop your document here' : 'Drag & drop a document here'}
-                  </p>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    or click to browse (PDF, DOC, DOCX)
-                  </p>
-                </div>
-              </div>
-
-              {(uploadedImage || uploadedDocument) && (
-                <div className="mb-3 flex gap-2 flex-wrap">
-                  {uploadedImage && (
-                    <div className="relative inline-block">
-                      <img src={uploadedImage} alt="Upload preview" className="h-20 rounded-lg" />
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        className="absolute -top-2 -right-2 h-6 w-6 rounded-full p-0"
-                        onClick={() => setUploadedImage(null)}
-                      >
-                        <X className="h-3 w-3" />
-                      </Button>
-                    </div>
-                  )}
-                  {uploadedDocument && (
-                    <div className="relative inline-flex items-center gap-2 bg-accent/20 px-3 py-2 rounded-lg">
-                      <FileText className="h-5 w-5 text-primary" />
-                      <span className="text-sm font-medium">{uploadedDocument.name}</span>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-6 w-6 p-0 ml-2"
-                        onClick={() => setUploadedDocument(null)}
-                      >
-                        <X className="h-3 w-3" />
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="flex gap-2">
-                <div {...getImageRootProps()} className="relative">
-                  <input {...getImageInputProps()} />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    className={`transition-smooth ${isImageDragActive ? 'bg-accent' : ''}`}
-                  >
-                    <ImageIcon className="h-5 w-5" />
-                  </Button>
-                </div>
-                <Input
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && sendMessage()}
-                  placeholder="Ask Socrates anything..."
-                  className="flex-1 transition-smooth focus:ring-primary"
-                  disabled={isLoading}
-                />
-                <Button
-                  onClick={sendMessage}
-                  disabled={isLoading || (!input.trim() && !uploadedImage && !uploadedDocument)}
-                  className="bg-gradient-to-r from-primary to-accent hover:opacity-90 transition-smooth shadow-soft"
-                >
-                  <Send className="h-5 w-5" />
-                </Button>
+                {composer}
               </div>
             </div>
+          </>
+        )}
+
+        {isDragActive && (
+          <div className="absolute inset-3 z-10 grid place-items-center rounded-2xl bg-highlight text-2xl font-bold text-highlight-foreground">
+            Drop your photo or document
           </div>
-            </>
-          )}
-        </main>
-      </div>
+        )}
+      </main>
     </SidebarProvider>
   );
 };

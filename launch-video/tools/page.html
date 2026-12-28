@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><style>
+body{margin:0;width:1600px;height:1000px;background:#f3f1e9;position:relative;overflow:hidden;font-family:"Bradley Hand";font-weight:700;color:#23346e}
+.rule{position:absolute;left:0;right:0;height:2px;background:#b9cbd6}
+.m{position:absolute;top:0;bottom:0;left:190px;width:3px;background:#d98d8d}
+.l{position:absolute;white-space:nowrap;font-size:96px;line-height:1}
+sup{font-size:.62em;vertical-align:.62em;line-height:0}
+svg.i{height:1.75em;width:.62em;vertical-align:-.55em;margin-right:.08em;overflow:visible}
+.f{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;line-height:.95;margin:0 .08em}.f i{display:block;width:110%;height:6px;background:#23346e;border-radius:4px;transform:rotate(-1.2deg)}
+.shade{position:absolute;inset:0;background:linear-gradient(100deg,#0000 55%,#2a26180d 75%,#2a261822)}
+</style><svg width="0" height="0"><symbol id="s" viewBox="0 0 40 110"><path d="M36 14c-2-9-13-10-16 4-3 16-2 52-5 74-2 14-11 15-13 7" fill="none" stroke="#23346e" stroke-width="5" stroke-linecap="round"/></symbol></svg>
+<div id="r"></div><div class="m"></div>
+<div class="l" style="left:250px;top:128px;transform:rotate(-1.1deg)"><svg class="i"><use href="#s"/></svg>x<sup>2</sup> e<sup>x</sup> dx</div>
+<div class="l" style="left:262px;top:362px;font-size:80px;transform:rotate(-.6deg)">u = e<sup>x</sup> , &nbsp;dv = x<sup>2</sup> dx</div>
+<div class="l" style="left:240px;top:560px;transform:rotate(-1.4deg)">= <span class="f"><span>x<sup>3</sup>e<sup>x</sup></span><i></i><span>3</span></span> &minus; <svg class="i"><use href="#s"/></svg><span class="f"><span>x<sup>3</sup>e<sup>x</sup></span><i></i><span>3</span></span> dx</div>
+<div class="l" style="left:1130px;top:800px;font-size:84px;transform:rotate(-4deg)">worse ??</div>
+<svg style="position:absolute;left:1000px;top:745px;width:140px;height:110px;overflow:visible"><path d="M118 92C70 96 26 70 14 22M14 22l-12 26M14 22l28 16" fill="none" stroke="#23346e" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<div class="shade"></div><script>for(let y=100;y<1000;y+=100)r.insertAdjacentHTML('beforeend',`<div class="rule" style="top:${y}px"></div>`)</script>

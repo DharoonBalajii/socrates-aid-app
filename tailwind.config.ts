@@ -13,7 +13,20 @@ export default {
       },
     },
     extend: {
+      fontFamily: {
+        sans: ["Schibsted Grotesk Variable", "system-ui", "sans-serif"],
+      },
       colors: {
+        highlight: {
+          DEFAULT: "hsl(var(--highlight))",
+          foreground: "hsl(var(--highlight-foreground))",
+        },
+        board: {
+          DEFAULT: "hsl(var(--board))",
+          raised: "hsl(var(--board-raised))",
+          foreground: "hsl(var(--board-foreground))",
+          muted: "hsl(var(--board-muted))",
+        },
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
         ring: "hsl(var(--ring))",

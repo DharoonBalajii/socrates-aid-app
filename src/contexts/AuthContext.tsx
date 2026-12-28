@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
+import { functionError } from '@/lib/functionError';
 import { useNavigate } from 'react-router-dom';
 
 interface AuthContextType {
@@ -71,29 +72,30 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const signUp = async (email: string, password: string, role: 'student' | 'teacher', fullName: string, classNumber: string, subjects: string[]) => {
     const redirectUrl = `${window.location.origin}/`;
-    
-    const { data, error } = await supabase.auth.signUp({
+
+    // Only the server can make a teacher account.
+    if (role === 'teacher') {
+      const { data, error } = await supabase.functions.invoke('teacher-signup', {
+        body: { email, password, fullName, classNumber, subjects, redirectTo: redirectUrl }
+      });
+      if (error) return { error: { message: await functionError(error) } };
+      // There is no session yet when the email has to be confirmed first.
+      return data.session ? await supabase.auth.setSession(data.session) : { error: null };
+    }
+
+    // The database saves the profile and the subjects from this data.
+    const { error } = await supabase.auth.signUp({
       email,
       password,
       options: {
         emailRedirectTo: redirectUrl,
         data: {
-          role: role,
           full_name: fullName,
-          class_number: classNumber
+          class_number: classNumber,
+          subjects
         }
       }
     });
-
-    // If sign-up successful, create subjects for the user
-    if (data.user && !error) {
-      const subjectInserts = subjects.map(subject => ({
-        user_id: data.user.id,
-        name: subject
-      }));
-
-      await supabase.from('subjects').insert(subjectInserts);
-    }
 
     return { error };
   };
