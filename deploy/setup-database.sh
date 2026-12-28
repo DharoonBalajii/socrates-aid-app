@@ -17,6 +17,7 @@ PGDATABASE=stempal
 # Signs people in. Changing it signs everyone out.
 TOKEN_SECRET=$(openssl rand -hex 32)
 OPENROUTER_API_KEY=
+RESEND_API_KEY=
 QUESTIONS_A_DAY=50
 SETTINGS
 fi

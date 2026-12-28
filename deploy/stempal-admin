@@ -2,6 +2,10 @@
 """Looks after StemPal. Run as root on the VPS, from the Mac: ssh -t vps stempal-admin <command>
 
   key                      put in the OpenRouter key (typed hidden, never shown)
+  mail-key                 put in the Resend key, so new accounts confirm their email with a code
+  mail-key off             stop asking for codes
+  mail-test <address>      send the email for new accounts there, with an example code
+  mail-test <address> reset   the same for the password reset email
   model                    show which AI model answers
   model <id>               use another one from openrouter.ai/models
   teachers                 list the teacher accounts
@@ -105,6 +109,54 @@ def key():
     print("Saved. OpenRouter accepts it, " + ("and it has no spending limit. You can set one at openrouter.ai/settings/keys." if left is None else f"with ${left:.2f} left to spend."))
 
 
+def send_test(text, key, to, kind="student"):
+    """Sends the real email with a made-up code, so that spam filters judge the same thing people get."""
+    script = "import('/opt/stempal/server/email.mjs').then((m) => console.log(JSON.stringify(m.codeEmail({ code: '482915', kind: process.argv[2], site: process.argv[1] }))))"
+    made = subprocess.run(["runuser", "-u", "stempal", "--", "node", "-e", script, f"https://{HOSTNAME}", kind], cwd="/", capture_output=True, text=True)
+    if made.returncode:
+        stop("The email could not be made.")
+    message = {"from": value(text, "MAIL_FROM") or f"StemPal <no-reply@{HOSTNAME}>", "to": [to]} | json.loads(made.stdout)
+    request = urllib.request.Request("https://api.resend.com/emails", json.dumps(message).encode(), {"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "setup-check/1.0"})
+    try:
+        urllib.request.urlopen(request, timeout=20).close()
+    except urllib.error.HTTPError as e:
+        try:
+            why = json.load(e)["message"]
+        except (ValueError, KeyError, TypeError):
+            why = f"error {e.code}"
+        stop(f"Resend did not send the test: {why}")
+    except OSError:
+        stop("Resend could not be reached.")
+
+
+def mail_test(to, kind="student"):
+    text = read()
+    if not value(text, "RESEND_API_KEY"):
+        stop("There is no Resend key yet: stempal-admin mail-key.")
+    send_test(text, value(text, "RESEND_API_KEY"), to, kind)
+    print(f"Sent to {to}. The code in it is only an example.")
+
+
+def mail_key():
+    text = read()
+    print("Paste the key and press Enter. Nothing is shown. Press Enter alone to keep what is there.")
+    typed = re.sub(r"\s", "", getpass.getpass(f"Resend key ({'set' if value(text, 'RESEND_API_KEY') else 'not set yet'}): "))
+    if not typed:
+        return print("Nothing was changed.")
+    if not re.fullmatch(r"re_[A-Za-z0-9_]{16,200}", typed):
+        stop("That does not look like a Resend key. They start with re_.")
+    to = input("Your own email address, for a test message: ").strip()
+    # Codes are only asked for once an email really goes out. Otherwise nobody could sign up.
+    send_test(text, typed, to)
+    apply(with_value(text, "RESEND_API_KEY", typed))
+    print(f"Saved. A test is on its way to {to}, and new accounts now need a code.")
+
+
+def mail_off():
+    apply(with_value(read(), "RESEND_API_KEY", ""))
+    print("New accounts no longer need a code. The Resend key was removed.")
+
+
 def model(new=None):
     text = read()
     if new is None:
@@ -171,6 +223,7 @@ def status():
     else:
         print("Web address       not set up yet: stempal-admin address")
     print(f"{'OpenRouter key':<18}{'set' if value(text, 'OPENROUTER_API_KEY') else 'not set yet: stempal-admin key'}")
+    print(f"{'Email codes':<18}{'on' if value(text, 'RESEND_API_KEY') else 'off: stempal-admin mail-key'}")
     folder = "/var/lib/stempal/backups"
     copies = sorted(f for f in (os.listdir(folder) if os.path.isdir(folder) else []) if f.endswith(".dump"))
     print(f"{'Backups':<18}{len(copies)}" + (f", newest {copies[-1]}" if copies else ""))
@@ -181,6 +234,10 @@ def main(words):
         sys.exit("Run this as root.")
     match words:
         case ["key"]: key()
+        case ["mail-key"]: mail_key()
+        case ["mail-key", "off"]: mail_off()
+        case ["mail-test", to]: mail_test(to)
+        case ["mail-test", to, "reset"]: mail_test(to, "reset")
         case ["model"]: model()
         case ["model", new]: model(new)
         case ["teachers"]: sys.exit(query("select p.full_name, p.email, p.created_at::date as joined from profiles p join user_roles r on r.user_id = p.id where r.role = 'teacher' order by 3"))
