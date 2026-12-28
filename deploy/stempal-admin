@@ -1,0 +1,198 @@
+#!/usr/bin/python3 -I
+"""Looks after StemPal. Run as root on the VPS, from the Mac: ssh -t vps stempal-admin <command>
+
+  key                      put in the OpenRouter key (typed hidden, never shown)
+  model                    show which AI model answers
+  model <id>               use another one from openrouter.ai/models
+  teachers                 list the teacher accounts
+  cost                     what the tutor has used and cost, by day
+  address                  connect https://socrates.dharoonbalajii.space (asks you to approve it in Cloudflare)
+  backup                   copy the database now
+  status
+"""
+import getpass, json, os, re, subprocess, sys, time, urllib.error, urllib.request
+
+SETTINGS = "/etc/stempal/settings"
+HOSTNAME = "socrates.dharoonbalajii.space"
+TUNNEL = "stempal"
+TUNNEL_DIR = "/etc/cloudflared"
+CERT = "/root/.cloudflared/cert.pem"
+CLOUDFLARED = "/usr/local/bin/cloudflared"
+
+
+def stop(message):
+    sys.exit(message + " Nothing was changed.")
+
+
+def read():
+    with open(SETTINGS) as f:
+        return f.read()
+
+
+def value(text, name):
+    found = re.search(rf"^{name}=(.*)$", text, re.M)
+    return found[1] if found else ""
+
+
+def with_value(text, name, new):
+    if not re.search(rf"^{name}=", text, re.M):
+        return text.rstrip("\n") + f"\n{name}={new}\n"
+    text, count = re.subn(rf"^{name}=.*$", lambda _: f"{name}={new}", text, flags=re.M)
+    assert count == 1, f"{name} should be in {SETTINGS} exactly once"
+    return text
+
+
+def write(text):
+    temporary = SETTINGS + ".new"
+    with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temporary, SETTINGS)
+
+
+def healthy(url):
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "setup-check/1.0"}), timeout=5) as r:
+            return json.load(r) == {"status": "ok"}
+    except (OSError, ValueError):
+        return False
+
+
+def wait_until(check, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        if check():
+            return True
+        time.sleep(1)
+    return False
+
+
+def apply(new):
+    """Restarts the server with new settings, and goes back to the old ones if it does not come up."""
+    old = read()
+    write(new)
+    subprocess.run(["systemctl", "restart", "stempal"])
+    if wait_until(lambda: healthy(f"http://127.0.0.1:{value(new, 'PORT')}/health"), 25):
+        return
+    write(old)
+    subprocess.run(["systemctl", "restart", "stempal"])
+    sys.exit("The server did not start with that, so the old settings are back.")
+
+
+def openrouter(path, key=None):
+    headers = {"User-Agent": "setup-check/1.0"} | ({"Authorization": f"Bearer {key}"} if key else {})
+    with urllib.request.urlopen(urllib.request.Request(f"https://openrouter.ai/api/v1/{path}", headers=headers), timeout=20) as r:
+        return json.load(r)["data"]
+
+
+def key():
+    text = read()
+    print("Paste the key and press Enter. Nothing is shown. Press Enter alone to keep what is there.")
+    typed = re.sub(r"\s", "", getpass.getpass(f"OpenRouter key ({'set' if value(text, 'OPENROUTER_API_KEY') else 'not set yet'}): "))
+    if not typed:
+        return print("Nothing was changed.")
+    if not re.fullmatch(r"sk-or-[A-Za-z0-9_\-]{20,200}", typed):
+        stop("That does not look like an OpenRouter key. They start with sk-or-.")
+    try:
+        about = openrouter("key", typed)
+    except urllib.error.HTTPError as e:
+        stop(f"OpenRouter did not accept that key ({e.code}).")
+    except (OSError, ValueError, KeyError):
+        stop("OpenRouter could not be reached to check the key.")
+    apply(with_value(text, "OPENROUTER_API_KEY", typed))
+    left = about.get("limit_remaining")
+    print("Saved. OpenRouter accepts it, " + ("and it has no spending limit. You can set one at openrouter.ai/settings/keys." if left is None else f"with ${left:.2f} left to spend."))
+
+
+def model(new=None):
+    text = read()
+    if new is None:
+        with open("/opt/stempal/supabase/functions/_shared/tutor.ts") as f:
+            usual = re.search(r"MODEL = '([^']+)'", f.read())[1]
+        return print(value(text, "TUTOR_MODEL") or usual)
+    found = next((m for m in openrouter("models") if m["id"] == new), None)
+    if not found:
+        stop(f"OpenRouter has no model called {new}.")
+    apply(with_value(text, "TUTOR_MODEL", new))
+    price = [float(found["pricing"][k]) * 1e6 for k in ("prompt", "completion")]
+    print(f"{new} answers now: ${price[0]:.2f} in and ${price[1]:.2f} out for a million tokens.")
+    if "image" not in found["architecture"]["input_modalities"]:
+        print("It cannot read pictures, so questions with a photo will fail.")
+
+
+def query(sql):
+    return subprocess.run(["runuser", "-u", "stempal", "--", "psql", "-X", "-d", "stempal", "-c", sql], cwd="/").returncode
+
+
+def address():
+    config, credentials = f"{TUNNEL_DIR}/{TUNNEL}.yml", f"{TUNNEL_DIR}/{TUNNEL}.json"
+    if os.path.exists(config):
+        stop(f"https://{HOSTNAME} is already set up.")
+    if os.path.exists(CERT):
+        stop(f"{CERT} is in the way: another Cloudflare setup may be under way.")
+    print(f"Open the link below, sign in to Cloudflare and choose {HOSTNAME.split('.', 1)[1]}. Leave this window open.\n", flush=True)
+    try:
+        if subprocess.run([CLOUDFLARED, "tunnel", "login"]).returncode or not os.path.exists(CERT):
+            stop("Cloudflare was not approved.")
+        if not os.path.exists(credentials):
+            subprocess.run([CLOUDFLARED, "tunnel", "create", "--credentials-file", credentials, TUNNEL], check=True)
+            os.chmod(credentials, 0o400)
+        with open(credentials) as f:
+            tunnel_id = json.load(f)["TunnelID"]
+        routed = subprocess.run([CLOUDFLARED, "tunnel", "route", "dns", tunnel_id, HOSTNAME], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        print(routed.stdout.strip())
+        if routed.returncode:
+            sys.exit("Cloudflare did not add the address. The reason is above.")
+        # With another domain chosen, Cloudflare quietly adds the name in front of that one.
+        if re.search(re.escape(HOSTNAME) + r"\.[a-z]", routed.stdout):
+            sys.exit("The wrong domain was chosen. Delete the record named above in Cloudflare, then run this again.")
+    finally:
+        # It could change every address on the domain, and is not needed after this.
+        if os.path.exists(CERT):
+            os.remove(CERT)
+    port = value(read(), "PORT")
+    with open(config, "w") as f:
+        f.write(f"tunnel: {tunnel_id}\ningress:\n  - hostname: {HOSTNAME}\n    service: http://127.0.0.1:{port}\n  - service: http_status:404\n")
+    os.chmod(config, 0o644)
+    subprocess.run(["systemctl", "enable", "--now", "stempal-tunnel"], check=True)
+    print("Waiting for the address to answer ...", flush=True)
+    if not wait_until(lambda: healthy(f"https://{HOSTNAME}/health"), 120):
+        sys.exit("It is set up but does not answer yet. New addresses can take a few minutes. Look again with: stempal-admin status")
+    print(f"https://{HOSTNAME} works.")
+
+
+def status():
+    text = read()
+    say = lambda name, good: print(f"{name:<18}{'ok' if good else 'NOT WORKING'}")
+    say("Server", healthy(f"http://127.0.0.1:{value(text, 'PORT')}/health"))
+    if os.path.exists(f"{TUNNEL_DIR}/{TUNNEL}.yml"):
+        say("Web address", wait_until(lambda: healthy(f"https://{HOSTNAME}/health"), 12))
+    else:
+        print("Web address       not set up yet: stempal-admin address")
+    print(f"{'OpenRouter key':<18}{'set' if value(text, 'OPENROUTER_API_KEY') else 'not set yet: stempal-admin key'}")
+    folder = "/var/lib/stempal/backups"
+    copies = sorted(f for f in (os.listdir(folder) if os.path.isdir(folder) else []) if f.endswith(".dump"))
+    print(f"{'Backups':<18}{len(copies)}" + (f", newest {copies[-1]}" if copies else ""))
+
+
+def main(words):
+    if os.geteuid() != 0:
+        sys.exit("Run this as root.")
+    match words:
+        case ["key"]: key()
+        case ["model"]: model()
+        case ["model", new]: model(new)
+        case ["teachers"]: sys.exit(query("select p.full_name, p.email, p.created_at::date as joined from profiles p join user_roles r on r.user_id = p.id where r.role = 'teacher' order by 3"))
+        case ["cost"]: sys.exit(query("select * from tutor_cost_by_day"))
+        case ["address"]: address()
+        case ["backup"]:
+            done = subprocess.run(["systemctl", "start", "stempal-backup"]).returncode
+            subprocess.run(["journalctl", "-u", "stempal-backup", "-n", "3", "-o", "cat", "--no-pager"])
+            sys.exit(done)
+        case ["status"]: status()
+        case _: sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -1,0 +1,24 @@
+# /etc/systemd/system/stempal-tunnel.service (switched on by `stempal-admin address`)
+[Unit]
+Description=StemPal's web address through a Cloudflare named tunnel
+After=network-online.target stempal.service
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+LoadCredential=tunnel.json:/etc/cloudflared/stempal.json
+ExecStart=/usr/local/bin/cloudflared tunnel --no-autoupdate --config /etc/cloudflared/stempal.yml run --cred-file %d/tunnel.json
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
