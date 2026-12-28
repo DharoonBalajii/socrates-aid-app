@@ -1,0 +1,19 @@
+{
+  "name": "stempal-server",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node main.mjs",
+    "migrate": "node migrate.mjs",
+    "test": "node --test --test-force-exit"
+  },
+  "dependencies": {
+    "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4"
+  }
+}

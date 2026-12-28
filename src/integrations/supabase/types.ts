@@ -222,8 +222,72 @@ export type Database = {
         }
         Relationships: []
       }
+      class_invites: {
+        Row: {
+          class_id: string
+          code: string
+        }
+        Insert: {
+          class_id?: string
+          code?: string
+        }
+        Update: {
+          class_id?: string
+          code?: string
+        }
+        Relationships: []
+      }
+      class_members: {
+        Row: {
+          class_id: string
+          joined_at: string
+          student_id: string
+          student_name: string
+        }
+        Insert: {
+          class_id?: string
+          joined_at?: string
+          student_id?: string
+          student_name?: string
+        }
+        Update: {
+          class_id?: string
+          joined_at?: string
+          student_id?: string
+          student_name?: string
+        }
+        Relationships: []
+      }
+      classes: {
+        Row: {
+          created_at: string
+          id: string
+          name: string
+          subject: string
+          teacher_id: string
+          teacher_name: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          name?: string
+          subject?: string
+          teacher_id?: string
+          teacher_name?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          name?: string
+          subject?: string
+          teacher_id?: string
+          teacher_name?: string
+        }
+        Relationships: []
+      }
       teacher_resources: {
         Row: {
+          class_id: string | null
           created_at: string
           description: string | null
           document_name: string
@@ -234,6 +298,7 @@ export type Database = {
           title: string
         }
         Insert: {
+          class_id?: string | null
           created_at?: string
           description?: string | null
           document_name: string
@@ -244,6 +309,7 @@ export type Database = {
           title: string
         }
         Update: {
+          class_id?: string | null
           created_at?: string
           description?: string | null
           document_name?: string
@@ -278,7 +344,28 @@ export type Database = {
       }
     }
     Views: {
-      [_ in never]: never
+      class_questions: {
+        Row: {
+          class_id: string
+          created_at: string
+          id: string
+          question: string
+          student_name: string
+          topic: string
+        }
+        Relationships: []
+      }
+      class_topics: {
+        Row: {
+          class_id: string
+          id: string
+          last_asked: string
+          question_summary: string
+          student_count: number
+          topic: string
+        }
+        Relationships: []
+      }
     }
     Functions: {
       has_role: {
