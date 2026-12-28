@@ -2,203 +2,200 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
-All colors MUST be HSL.
+/*
+  StemPal's look: chalkboard green, white paper and one highlighter.
+  The highlighter (--highlight) has one job: it marks the question. Every reply
+  from Socrates ends in one, so it is the first thing a student sees.
+  All colors are HSL.
 */
 
 @layer base {
   :root {
-    --background: 0 0% 10%;
-    --foreground: 240 10% 95%;
+    --background: 140 16% 96%;
+    --foreground: 158 38% 10%;
 
-    --card: 0 0% 14%;
-    --card-foreground: 240 10% 95%;
+    --card: 0 0% 100%;
+    --card-foreground: 158 38% 10%;
 
-    --popover: 0 0% 14%;
-    --popover-foreground: 240 10% 95%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 158 38% 10%;
 
-    --primary: 260 60% 55%;
+    --primary: 160 58% 17%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 260 30% 25%;
-    --secondary-foreground: 240 10% 95%;
+    --secondary: 146 18% 90%;
+    --secondary-foreground: 158 38% 14%;
 
-    --muted: 0 0% 20%;
-    --muted-foreground: 240 5% 65%;
+    --muted: 144 16% 92%;
+    --muted-foreground: 157 12% 36%;
 
-    --accent: 280 55% 50%;
-    --accent-foreground: 0 0% 100%;
+    /* Hover and selected backgrounds, not a brand color. */
+    --accent: 146 20% 90%;
+    --accent-foreground: 158 38% 12%;
 
-    --destructive: 0 84.2% 60.2%;
+    --highlight: 49 100% 62%;
+    --highlight-foreground: 158 38% 10%;
+
+    --board: 160 56% 14%;
+    --board-raised: 160 44% 20%;
+    --board-foreground: 0 0% 100%;
+    --board-muted: 150 22% 76%;
+
+    --destructive: 6 66% 42%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 0 0% 22%;
-    --input: 0 0% 22%;
-    --ring: 260 60% 55%;
+    --border: 146 14% 85%;
+    --input: 148 12% 76%;
+    --ring: 160 58% 25%;
 
     --radius: 0.75rem;
 
-    --sidebar-background: 0 0% 12%;
-    --sidebar-foreground: 240 10% 90%;
-    --sidebar-primary: 260 60% 55%;
+    --sidebar-background: 144 16% 92%;
+    --sidebar-foreground: 158 30% 16%;
+    --sidebar-primary: 160 58% 17%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 260 30% 22%;
-    --sidebar-accent-foreground: 240 10% 90%;
-    --sidebar-border: 0 0% 18%;
-    --sidebar-ring: 260 60% 55%;
-
-    --gradient-primary: linear-gradient(135deg, hsl(260 60% 55%), hsl(280 55% 50%));
-    --gradient-subtle: linear-gradient(180deg, hsl(260 60% 55% / 0.12), hsl(260 60% 55% / 0.04));
-    --shadow-soft: 0 4px 20px hsl(260 60% 55% / 0.2);
-    --shadow-glow: 0 0 30px hsl(260 60% 55% / 0.3);
-    --transition-smooth: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    --sidebar-accent: 0 0% 100%;
+    --sidebar-accent-foreground: 158 38% 10%;
+    --sidebar-border: 146 14% 85%;
+    --sidebar-ring: 160 58% 25%;
   }
 
-  .dark {
-    --background: 0 0% 8%;
-    --foreground: 240 10% 95%;
-
-    --card: 0 0% 12%;
-    --card-foreground: 240 10% 95%;
-
-    --popover: 0 0% 12%;
-    --popover-foreground: 240 10% 95%;
-
-    --primary: 260 60% 55%;
-    --primary-foreground: 0 0% 100%;
-
-    --secondary: 260 30% 20%;
-    --secondary-foreground: 240 10% 95%;
-
-    --muted: 0 0% 16%;
-    --muted-foreground: 240 5% 65%;
-
-    --accent: 280 55% 45%;
-    --accent-foreground: 0 0% 100%;
-
-    --destructive: 0 62.8% 50%;
-    --destructive-foreground: 0 0% 100%;
-
-    --border: 0 0% 18%;
-    --input: 0 0% 18%;
-    --ring: 260 60% 55%;
-
-    --sidebar-background: 0 0% 10%;
-    --sidebar-foreground: 240 10% 90%;
-    --sidebar-primary: 260 60% 55%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 260 30% 18%;
-    --sidebar-accent-foreground: 240 10% 90%;
-    --sidebar-border: 0 0% 16%;
-    --sidebar-ring: 260 60% 55%;
-
-    --gradient-primary: linear-gradient(135deg, hsl(260 60% 55%), hsl(280 55% 45%));
-    --gradient-subtle: linear-gradient(180deg, hsl(260 60% 55% / 0.1), hsl(260 60% 55% / 0.03));
-    --shadow-soft: 0 4px 20px hsl(260 60% 55% / 0.22);
-    --shadow-glow: 0 0 30px hsl(260 60% 55% / 0.35);
-  }
-}
-
-@layer base {
   * {
     @apply border-border;
   }
 
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background font-sans text-foreground antialiased;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  ::selection {
+    background: hsl(var(--highlight));
+    color: hsl(var(--highlight-foreground));
   }
 }
 
-@keyframes gradient {
-  0%, 100% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
+@layer components {
+  /* One stroke of highlighter. It runs on across line breaks, as a pen would. */
+  .question-mark {
+    color: inherit;
+    background: linear-gradient(hsl(var(--highlight)), hsl(var(--highlight))) no-repeat 0 60% / 100% 92%;
+    padding: 0.08em 0.18em;
+    margin: 0 -0.18em;
+    border-radius: 0.2em;
+  }
+
+  /* In a heading the stroke stays inside its own line. */
+  :is(h1, h2) > .question-mark {
+    background-size: 100% 76%;
+    background-position: 0 58%;
+    padding: 0 0.12em;
+    margin: 0 -0.04em;
+    border-radius: 0.14em;
+    --stroke: 76%;
+  }
+
+  .question-mark[data-fresh="true"],
+  [data-fresh="true"] .question-mark {
+    animation: highlight 0.7s cubic-bezier(0.65, 0, 0.2, 1) 0.15s backwards;
+  }
+
+  .tutor-prose {
+    @apply text-[1.0625rem] leading-[1.65];
+  }
+  .tutor-prose > * + * {
+    margin-top: 0.7em;
+  }
+  .tutor-prose ul {
+    @apply list-disc space-y-1 pl-5;
+  }
+  .tutor-prose ol {
+    @apply list-decimal space-y-1 pl-5;
+  }
+  .tutor-prose h1,
+  .tutor-prose h2,
+  .tutor-prose h3 {
+    @apply text-lg font-bold leading-snug;
+  }
+  .tutor-prose code {
+    @apply rounded bg-muted px-1 py-0.5 font-mono text-[0.875em];
+  }
+  .tutor-prose pre {
+    @apply overflow-x-auto rounded-lg bg-muted p-3 text-sm;
+  }
+  .tutor-prose pre code {
+    @apply bg-transparent p-0;
+  }
+  .tutor-prose blockquote {
+    @apply rounded-lg bg-muted px-4 py-2;
+  }
+  .tutor-prose table {
+    @apply block overflow-x-auto text-sm;
+  }
+  .tutor-prose th,
+  .tutor-prose td {
+    @apply border px-3 py-1.5 text-left;
+  }
+  .tutor-prose a {
+    @apply underline underline-offset-4;
+  }
+  .tutor-prose .katex-display {
+    @apply my-3 overflow-x-auto overflow-y-hidden py-1 text-left;
+  }
+  .tutor-prose .katex-display > .katex {
+    text-align: left;
+  }
+  .katex {
+    font-size: 1.12em;
+  }
 }
 
-@keyframes float {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-10px); }
+@keyframes highlight {
+  from {
+    background-size: 0 var(--stroke, 92%);
+  }
 }
 
-@keyframes slide-up {
+@keyframes arrive {
   from {
     opacity: 0;
-    transform: translateY(30px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+    transform: translateY(8px);
   }
 }
 
-@keyframes slide-in-right {
-  from {
-    opacity: 0;
-    transform: translateX(50px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes scale-in {
-  from {
-    opacity: 0;
-    transform: scale(0.9);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-@keyframes bounce-in {
-  0% {
-    opacity: 0;
-    transform: scale(0.8);
-  }
-  50% {
-    transform: scale(1.05);
-  }
+@keyframes think {
+  0%,
+  60%,
   100% {
-    opacity: 1;
-    transform: scale(1);
+    transform: scaleX(0.35);
+  }
+  30% {
+    transform: scaleX(1);
   }
 }
 
-.animate-gradient {
-  background-size: 200% 200%;
-  animation: gradient 3s ease infinite;
+.animate-arrive {
+  animation: arrive 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
 
-.animate-float {
-  animation: float 3s ease-in-out infinite;
+.animate-think {
+  transform-origin: left;
+  animation: think 1.6s cubic-bezier(0.65, 0, 0.35, 1) infinite;
 }
 
-.animate-slide-up {
-  animation: slide-up 0.7s ease-out forwards;
-}
-
-.animate-slide-in-right {
-  animation: slide-in-right 0.6s ease-out forwards;
-}
-
-.animate-scale-in {
-  animation: scale-in 0.5s ease-out forwards;
-}
-
-.animate-bounce-in {
-  animation: bounce-in 0.8s cubic-bezier(0.68, -0.55, 0.265, 1.55) forwards;
-}
-
-.animate-pulse-slow {
-  animation: pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-}
-
-.hover-scale {
-  @apply transition-transform duration-300 hover:scale-105;
-}
-
-.transition-smooth {
-  transition: var(--transition-smooth);
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
