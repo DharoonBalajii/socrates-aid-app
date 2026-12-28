@@ -7,6 +7,8 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
+import { EmailCode } from '@/components/auth/EmailCode';
+import { ForgotPassword } from '@/components/auth/ForgotPassword';
 import { Logo } from '@/components/brand/Logo';
 import { StudentMessage, TutorMessage } from '@/components/chat/Messages';
 import { getInvite, Invite } from '@/lib/classes';
@@ -36,6 +38,8 @@ const Auth = () => {
   const [role, setRole] = useState<'student' | 'teacher'>(startAs === 'teacher' ? 'teacher' : 'student');
   const [isSignUp, setIsSignUp] = useState(startAs !== null);
   const [isBusy, setIsBusy] = useState(false);
+  const [needsCode, setNeedsCode] = useState(false);
+  const [forgot, setForgot] = useState(false);
   const { signUp, signIn, user } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -97,12 +101,14 @@ const Auth = () => {
     }
 
     setIsBusy(true);
-    const { error } = isSignUp 
+    const { error, needsCode } = isSignUp
       ? await signUp(email, password, role, fullName, classNumber, selectedSubjects)
       : await signIn(email, password);
     setIsBusy(false);
 
-    if (error) {
+    if (needsCode) {
+      setNeedsCode(true);
+    } else if (error) {
       toast({
         title: isSignUp ? 'Your account was not created' : 'You are not signed in',
         description: error.message,
@@ -127,7 +133,7 @@ const Auth = () => {
         </Link>
 
         <div className="mx-auto w-full max-w-md py-12 lg:my-auto">
-          <Tabs value={isSignUp ? 'signup' : 'signin'} onValueChange={(v) => setIsSignUp(v === 'signup')}>
+          {needsCode ? <EmailCode email={email.trim()} password={password} justSent={isSignUp} onBack={() => setNeedsCode(false)} /> : forgot ? <ForgotPassword email={email} onBack={() => setForgot(false)} /> : <Tabs value={isSignUp ? 'signup' : 'signin'} onValueChange={(v) => setIsSignUp(v === 'signup')}>
             <h1 className="text-4xl font-bold tracking-tight">{isSignUp ? 'Create your account' : 'Welcome back'}</h1>
             {invite && <p className="mt-3 text-lg text-muted-foreground">Next, you join {invite.name} with {invite.teacher_name}.</p>}
             <TabsList className="mb-8 mt-6 grid h-12 w-full grid-cols-2 rounded-xl bg-secondary p-1">
@@ -146,6 +152,7 @@ const Auth = () => {
                   <Input id="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputClass} />
                 </div>
                 <Button type="submit" disabled={isBusy} className={submitClass}>Sign in</Button>
+                <button type="button" onClick={() => setForgot(true)} className="rounded font-medium underline underline-offset-4">Forgot your password?</button>
               </form>
             </TabsContent>
 
@@ -228,7 +235,7 @@ const Auth = () => {
                 <Button type="submit" disabled={isBusy} className={submitClass}>Create account</Button>
               </form>
             </TabsContent>
-          </Tabs>
+          </Tabs>}
         </div>
       </main>
 
