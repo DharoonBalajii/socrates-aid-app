@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import * as auth from './auth.mjs';
 import * as classes from './classes.mjs';
+import { mailer } from './email.mjs';
 import { limiter, Problem, readJson } from './http.mjs';
 import { tableRequest } from './tables.mjs';
 import { askTutor } from './tutor.mjs';
@@ -41,10 +42,15 @@ function partOf(range, size) {
 
 export function createApp({ db, settings, site }) {
   const files = siteFiles(site);
+  const mail = mailer(settings); // without a Resend key, accounts work without a code
   const limits = {
     signUp: limiter(60, 3600), // a whole class can share one address
     signInAddress: limiter(100, 900),
     signInEmail: limiter(10, 900),
+    codeAddress: limiter(300, 900),
+    codeEmail: limiter(15, 900),
+    mailTo: limiter(6, 3600), // nobody's inbox gets flooded
+    resetTo: limiter(10, 86_400), // with 5 tries for each code, a stranger gets 50 guesses a day out of a million
     invite: limiter(300, 900), // slow enough that codes cannot be guessed
     write: limiter(40, 60),
   };
@@ -58,6 +64,8 @@ export function createApp({ db, settings, site }) {
       return id;
     };
     const route = `${req.method} ${url.pathname}`;
+    const nameOf = (body) => String(body.email).trim().toLowerCase();
+    const mailLimit = (body) => mail && limits.mailTo(nameOf(body));
 
     if (route === 'GET /health') {
       await db.tx(null, (sql) => sql('SELECT 1'));
@@ -65,13 +73,16 @@ export function createApp({ db, settings, site }) {
     }
     if (route === 'POST /auth/v1/signup') {
       limits.signUp(address);
-      return { status: 200, body: await auth.signUp(db, settings.tokenSecret, await readJson(req, 20_000)) };
+      const body = await readJson(req, 20_000);
+      mailLimit(body);
+      const { user: waiting, session } = await auth.signUp(db, settings.tokenSecret, body, { mail });
+      return { status: 200, body: session ?? waiting };
     }
     if (route === 'POST /auth/v1/token') {
       const body = await readJson(req, 20_000);
       if (url.searchParams.get('grant_type') === 'refresh_token') return { status: 200, body: await auth.refresh(db, settings.tokenSecret, body) };
       limits.signInAddress(address);
-      limits.signInEmail(`${address} ${String(body.email).toLowerCase()}`);
+      limits.signInEmail(`${address} ${nameOf(body)}`);
       return { status: 200, body: await auth.signIn(db, settings.tokenSecret, body) };
     }
     if (route === 'GET /auth/v1/user') return { status: 200, body: await auth.whoIs(db, user()) };
@@ -82,12 +93,33 @@ export function createApp({ db, settings, site }) {
     if (route === 'POST /functions/v1/teacher-signup') {
       const body = await readJson(req, 20_000);
       limits.signUp(address);
+      mailLimit(body);
       const data = { full_name: body.fullName, class_number: body.classNumber, subjects: body.subjects };
-      return { status: 200, body: { session: await auth.signUp(db, settings.tokenSecret, { ...body, data }, { teacher: true }) } };
+      return { status: 200, body: { session: (await auth.signUp(db, settings.tokenSecret, { ...body, data }, { teacher: true, mail })).session } };
+    }
+    if (route === 'POST /functions/v1/confirm-email' || route === 'POST /functions/v1/send-code') {
+      const body = await readJson(req, 20_000);
+      limits.codeAddress(address);
+      limits.codeEmail(`${address} ${nameOf(body)}`);
+      if (route.endsWith('confirm-email')) return { status: 200, body: { session: await auth.confirmEmail(db, settings.tokenSecret, body) } };
+      return { status: 200, body: await auth.sendCodeAgain(db, settings.tokenSecret, mail, body) };
     }
     if (route === 'POST /functions/v1/invite-info') {
       limits.invite(address);
       return { status: 200, body: await classes.inviteInfo(db, await readJson(req, 20_000)) };
+    }
+    if (route === 'POST /functions/v1/forgot-password') {
+      const body = await readJson(req, 20_000);
+      limits.codeAddress(address);
+      mailLimit(body);
+      limits.resetTo(nameOf(body));
+      return { status: 200, body: await auth.sendResetCode(db, settings.tokenSecret, mail, body) };
+    }
+    if (route === 'POST /functions/v1/reset-password') {
+      const body = await readJson(req, 20_000);
+      limits.codeAddress(address);
+      limits.codeEmail(`${address} ${nameOf(body)}`);
+      return { status: 200, body: { session: await auth.resetPassword(db, settings.tokenSecret, body) } };
     }
     const classAction = { 'create-class': classes.createClass, 'reset-invite': classes.resetInvite, 'join-class': classes.joinClass };
     const action = url.pathname.match(/^\/functions\/v1\/([a-z-]+)$/)?.[1];

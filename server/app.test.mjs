@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createClient } from '@supabase/supabase-js';
 import { createApp } from './app.mjs';
 import { makeToken } from './auth.mjs';
-import { fakeOpenRouter, testDatabase } from './testing.mjs';
+import { fakeOpenRouter, fakeResend, testDatabase } from './testing.mjs';
 
 const settings = { tokenSecret: 'x'.repeat(40), tutorKey: 'g', questionsADay: 5 };
 let url, pg, router, added, again;
@@ -51,7 +51,7 @@ const newChat = async (s) => (await s.c.from('chats').insert({ user_id: s.id, ti
 const ask = (s, chat, message, more = {}) => s.c.functions.invoke('socrates-chat', { body: { message, chatId: chat.id, ...more } });
 
 test('the migrations run as an ordinary database user, once', () => {
-  assert.equal(added.length, 11);
+  assert.equal(added.length, 12);
   assert.equal(again.length, 0);
 });
 
@@ -277,6 +277,140 @@ test('a video can be asked for in parts', async () => {
   assert.deepEqual(await get('bytes=0-1', { method: 'HEAD' }), [200, null, '10', '']);
   const { headers } = await fetch(`${url}/assets/film.mp4`);
   assert.deepEqual([headers.get('content-type'), headers.get('accept-ranges')], ['video/mp4', 'bytes']);
+});
+
+async function withMail() {
+  const { db, pg } = await testDatabase();
+  const mail = await fakeResend();
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), 'stempal-'));
+  fs.writeFileSync(path.join(site, 'index.html'), '');
+  const server = createApp({ db, site, settings: { ...settings, mailKey: 're_test', mailUrl: mail.url, mailFrom: 'StemPal <no-reply@x.test>', siteUrl: 'https://x.test' } });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const open = () => createClient(`http://127.0.0.1:${server.address().port}`, 'public', { auth: { persistSession: false, autoRefreshToken: false } });
+  const c = open();
+  const call = async (fn, body) => { const { data, error } = await c.functions.invoke(fn, { body }); return error ? reason(error) : data; };
+  return { pg, mail, c, open, call, last: () => mail.sent.at(-1), later: () => pg.query("UPDATE auth.email_codes SET sent_at = now() - interval '2 minutes'") };
+}
+const wrong = (code) => (code === '000000' ? '111111' : '000000');
+
+test('with a Resend key, new accounts confirm their email with a code', async () => {
+  const { pg, mail, c, call, last, later } = await withMail();
+  const password = 'long enough';
+  const join = (email, pass = password) => c.auth.signUp({ email, password: pass, options: { data: { full_name: 'Visit evil.test', class_number: '1', subjects: ['Mathematics'] } } });
+
+  // Signing up sends one email and signs nobody in.
+  const { data, error } = await join('New@x.test');
+  assert.deepEqual([error, data.session, mail.sent.length], [null, null, 1]);
+  assert.deepEqual([last().key, last().from, last().to], ['Bearer re_test', 'StemPal <no-reply@x.test>', ['new@x.test']]);
+  assert.match(last().code, /^\d{6}$/);
+  for (const part of [last().html, last().text]) assert.ok(part.includes(last().code) && part.includes('student account') && !part.includes('evil'));
+  assert.ok(!JSON.stringify(data).includes(last().code));
+  assert.ok(!JSON.stringify((await pg.query('SELECT * FROM auth.email_codes')).rows).includes(last().code), 'only a hash is kept');
+  assert.equal((await c.auth.signInWithPassword({ email: 'new@x.test', password })).error.code, 'email_not_confirmed');
+  assert.match((await c.auth.signInWithPassword({ email: 'new@x.test', password: 'not the one' })).error.message, /do not match/);
+
+  // Not without the password, not with a wrong code, and right with the right one.
+  assert.match(await call('confirm-email', { email: 'new@x.test', password: 'not the one', code: last().code }), /do not match/);
+  assert.match(await call('confirm-email', { email: 'new@x.test', password, code: wrong(last().code) }), /not the code/);
+  const { session } = await call('confirm-email', { email: 'new@x.test', password, code: ` ${last().code.slice(0, 3)} ${last().code.slice(3)}` });
+  assert.equal((await c.auth.setSession(session)).error, null);
+  assert.equal((await c.from('profiles').select('*').single()).data.role, 'student');
+  assert.equal((await c.auth.signInWithPassword({ email: 'new@x.test', password })).error, null);
+  assert.match((await join('new@x.test')).error.message, /already has an account/);
+  assert.match(await call('send-code', { email: 'new@x.test', password }), /is confirmed/);
+
+  // Five tries, then even the right code is refused. A new one works, after a minute.
+  await join('five@x.test');
+  const first = last().code;
+  for (let i = 0; i < 5; i++) assert.match(await call('confirm-email', { email: 'five@x.test', password, code: wrong(first) }), /not the code/);
+  assert.match(await call('confirm-email', { email: 'five@x.test', password, code: first }), /does not work any more/);
+  const asked = await call('send-code', { email: 'five@x.test', password });
+  assert.ok(!asked.sent && asked.wait > 50 && asked.wait <= 60);
+  await later();
+  assert.deepEqual(await call('send-code', { email: 'five@x.test', password }), { sent: true, wait: 60 });
+  await pg.query("UPDATE auth.email_codes SET expires_at = now() - interval '1 second'");
+  assert.match(await call('confirm-email', { email: 'five@x.test', password, code: last().code }), /does not work any more/);
+  await later();
+  await call('send-code', { email: 'five@x.test', password });
+  assert.ok((await call('confirm-email', { email: 'five@x.test', password, code: last().code })).session);
+
+  // A stranger who signed up first with someone's address gets nothing when the owner signs up.
+  await join('owner@x.test', 'the stranger one');
+  const strangers = last().code;
+  await join('owner@x.test');
+  assert.match(await call('confirm-email', { email: 'owner@x.test', password: 'the stranger one', code: last().code }), /do not match/);
+  if (strangers !== last().code) assert.match(await call('confirm-email', { email: 'owner@x.test', password, code: strangers }), /not the code/);
+  assert.ok((await call('confirm-email', { email: 'owner@x.test', password, code: last().code })).session);
+
+  // Teachers too.
+  assert.deepEqual(await call('teacher-signup', { email: 't@x.test', password, fullName: 'T', classNumber: '1', subjects: ['Mathematics'] }), { session: null });
+  assert.ok(last().text.includes('teacher account'));
+  const teaching = await call('confirm-email', { email: 't@x.test', password, code: last().code });
+  await c.auth.setSession(teaching.session);
+  assert.equal((await c.from('profiles').select('*').eq('id', teaching.session.user.id).single()).data.role, 'teacher');
+
+  // When the email cannot be sent they are told, and can try again.
+  mail.status = 403;
+  assert.match((await join('later@x.test')).error.message, /could not send your code/);
+  mail.status = 200;
+  assert.equal((await join('later@x.test')).error, null);
+  for (let i = 0; i < 4; i++) await join('later@x.test');
+  const sent = mail.sent.length;
+  assert.equal((await join('Later@x.test ')).error.status, 429, 'one address gets six emails an hour');
+  assert.equal(mail.sent.length, sent);
+});
+
+test('a forgotten password is reset with a code', async () => {
+  const { pg, mail, c, open, call, last, later } = await withMail();
+  const [old, fresh] = ['the old password', 'the new password'];
+  await c.auth.signUp({ email: 'f@x.test', password: old });
+  const { session } = await call('confirm-email', { email: 'f@x.test', password: old, code: last().code });
+  const elsewhere = open();
+  await elsewhere.auth.signInWithPassword({ email: 'f@x.test', password: old });
+
+  // Nobody learns whether there is an account, and strangers get no email.
+  const before = mail.sent.length;
+  assert.deepEqual(await call('forgot-password', { email: 'nobody@x.test' }), { wait: 60 });
+  assert.equal(mail.sent.length, before);
+  assert.deepEqual(await call('forgot-password', { email: ' F@x.test' }), { wait: 60 });
+  assert.equal(mail.sent.length, before + 1);
+  assert.deepEqual(last().to, ['f@x.test']);
+  assert.match(last().subject, /password reset code$/);
+  for (const part of [last().html, last().text]) assert.ok(part.includes(last().code) && part.includes('Reset your password') && part.includes('Your password stays the same'));
+  assert.deepEqual(await call('forgot-password', { email: 'f@x.test' }), { wait: 60 });
+  assert.equal(mail.sent.length, before + 1, 'not twice in a minute');
+
+  // Asking changes nothing by itself. A short password does not use up a try, a wrong code does.
+  assert.equal((await open().auth.signInWithPassword({ email: 'f@x.test', password: old })).error, null);
+  assert.match(await call('reset-password', { email: 'f@x.test', code: last().code, password: 'short' }), /8 characters/);
+  assert.match(await call('reset-password', { email: 'f@x.test', code: wrong(last().code), password: fresh }), /not the code/);
+  assert.match(await call('reset-password', { email: 'nobody@x.test', code: last().code, password: fresh }), /not the code/);
+  const code = last().code;
+  const done = await call('reset-password', { email: 'f@x.test', code, password: fresh });
+  assert.equal(done.session.user.id, session.user.id);
+  assert.match(await call('reset-password', { email: 'f@x.test', code, password: 'another password' }), /does not work any more/, 'once only');
+  assert.match((await open().auth.signInWithPassword({ email: 'f@x.test', password: old })).error.message, /do not match/);
+  assert.equal((await open().auth.signInWithPassword({ email: 'f@x.test', password: fresh })).error, null);
+  assert.ok((await elsewhere.auth.refreshSession()).error, 'other devices are signed out');
+
+  // Five tries for each code.
+  await call('forgot-password', { email: 'f@x.test' });
+  for (let i = 0; i < 5; i++) assert.match(await call('reset-password', { email: 'f@x.test', code: wrong(last().code), password: old }), /not the code/);
+  assert.match(await call('reset-password', { email: 'f@x.test', code: last().code, password: old }), /does not work any more/);
+
+  // A code for one thing does not work for the other. A reset also confirms the address.
+  await c.auth.signUp({ email: 'g@x.test', password: old });
+  assert.match(await call('reset-password', { email: 'g@x.test', code: last().code, password: fresh }), /not the code/);
+  await later();
+  await call('forgot-password', { email: 'g@x.test' });
+  assert.match(await call('confirm-email', { email: 'g@x.test', password: old, code: last().code }), /not the code/);
+  assert.ok((await call('reset-password', { email: 'g@x.test', code: last().code, password: fresh })).session);
+  assert.equal((await open().auth.signInWithPassword({ email: 'g@x.test', password: fresh })).error, null);
+
+  // These are the only two kinds of email.
+  const kinds = new Set(mail.sent.map((m) => m.subject.slice(7)));
+  assert.deepEqual([...kinds].sort(), ['is your StemPal code', 'is your StemPal password reset code']);
+  assert.equal((await pg.query('SELECT count(*)::int AS n FROM auth.email_codes')).rows[0].n, 1, 'used codes are gone');
 });
 
 test('guessing passwords is slowed down', async () => {

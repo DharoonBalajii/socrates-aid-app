@@ -21,6 +21,24 @@ export async function testDatabase() {
   return { db, pg, added, again };
 }
 
+// Stands in for Resend, and keeps what it was sent.
+export async function fakeResend(got = () => {}) {
+  const { createServer } = await import('node:http');
+  const fake = { status: 200, sent: [] };
+  const server = createServer(async (req, res) => {
+    let text = '';
+    for await (const part of req) text += part;
+    const email = { key: req.headers.authorization, ...JSON.parse(text) };
+    email.code = email.subject.slice(0, 6);
+    if (fake.status === 200) { fake.sent.push(email); got(email); }
+    res.writeHead(fake.status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(fake.status === 200 ? { id: 'x' } : { name: 'validation_error', message: 'The domain is not verified.' }));
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  fake.url = `http://127.0.0.1:${server.address().port}`;
+  return fake;
+}
+
 // Stands in for OpenRouter. `next` is what it says; `asked` is what it was sent.
 export async function fakeOpenRouter() {
   const { createServer } = await import('node:http');

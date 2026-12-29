@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from '../server/app.mjs';
 import { signUp } from '../server/auth.mjs';
 import { createClass, joinClass } from '../server/classes.mjs';
-import { testDatabase } from '../server/testing.mjs';
+import { fakeResend, testDatabase } from '../server/testing.mjs';
 
 const PORT = Number(process.env.DEMO_PORT ?? 54399);
 const REPLY_MS = Number(process.env.DEMO_REPLY_MS ?? 1400);
@@ -36,6 +36,9 @@ const tutor = http.createServer(async (req, res) => {
   res.end(JSON.stringify({ model, choices: [{ message: { content } }], usage: { prompt_tokens: 900, completion_tokens: 90, cost: 0 } }));
 });
 await new Promise((done) => tutor.listen(0, '127.0.0.1', done));
+// Emails go nowhere. The code for a new account is printed here.
+const mail = await fakeResend(({ to, code }) => console.log(`Code for ${to[0]}: ${code}`));
+Object.assign(settings, { mailKey: 'demo', mailUrl: mail.url, mailFrom: 'demo', siteUrl: 'http://127.0.0.1:8080' });
 settings.tutorUrl = `http://127.0.0.1:${tutor.address().port}`;
 
 const { db } = await testDatabase();
@@ -44,7 +47,7 @@ const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
 const DAY = 60 * 24;
 
 const account = async (full_name, class_number, subjects, options) =>
-  (await signUp(db, settings.tokenSecret, { email: `${full_name.split(' ')[0].toLowerCase()}@stempal.test`, password: 'demo-password', data: { full_name, class_number, subjects } }, options)).user.id;
+  (await signUp(db, settings.tokenSecret, { email: `${full_name.split(' ')[0].toLowerCase()}@stempal.test`, password: 'demo-password', data: { full_name, class_number, subjects } }, options)).session.user.id;
 const teacher = await account('Anand Raghavan', 'CSE-A, CSE-B', ['Mathematics'], { teacher: true });
 const students = {};
 for (const name of ['Meera Krishnan', 'Rohan Iyer', 'Fatima Sheikh', 'Kabir Menon', 'Ishita Bose', 'Arjun Nair', 'Divya Pillai']) {
